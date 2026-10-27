@@ -472,9 +472,9 @@ function App() {
               <div className="stat-accent violet-accent" />
             </article>
             <article className="stat-card connection-stat">
-              <div className="stat-heading"><span className="stat-icon blue">⌁</span><span>AI CONNECTION</span></div>
-              <div className="connection-value"><span className="disconnected-dot" /> Not connected</div>
-              <div className="stat-foot">Connect Muse when ready</div>
+              <div className="stat-heading"><span className="stat-icon blue">⌁</span><span>LOCAL AI</span></div>
+              <div className="connection-value"><span className="disconnected-dot" /> Ollama planned</div>
+              <div className="stat-foot">Private, replaceable model runtime</div>
               <a href="#connections" className="stat-arrow" aria-label="View connections">↗</a>
             </article>
           </section>
@@ -542,7 +542,7 @@ function App() {
                   <p className="eyebrow">MAKE IT YOURS</p>
                   <h2>Connections</h2>
                 </div>
-                <span className="connection-count">0 / 3</span>
+                <span className="connection-count">0 / 4</span>
               </div>
               <p className="panel-description">Connect the services that make Aarvis useful in your everyday routine.</p>
               <div className="integration-row">
@@ -551,8 +551,13 @@ function App() {
                 <span className="connect-label">COMING UP</span>
               </div>
               <div className="integration-row">
-                <div className="integration-icon muse-icon">M</div>
-                <div className="integration-copy"><strong>Muse Code</strong><span>Supervised feature development</span></div>
+                <div className="integration-icon gmail-icon">G</div>
+                <div className="integration-copy"><strong>Gmail</strong><span>Inbox summaries &amp; follow-ups</span></div>
+                <span className="connect-label">COMING UP</span>
+              </div>
+              <div className="integration-row">
+                <div className="integration-icon local-ai-icon">✳</div>
+                <div className="integration-copy"><strong>Local AI · Ollama</strong><span>Local model, switchable provider</span></div>
                 <span className="connect-label">COMING UP</span>
               </div>
               <div className="integration-row">
@@ -562,7 +567,7 @@ function App() {
               </div>
               <div className="integration-tip">
                 <span className="tip-icon">i</span>
-                <p>Calendar scheduling needs Google sign-in with event access. iPhone web apps cannot listen for a wake word in the background; use Siri or tap Aarvis to talk.</p>
+                <p>Google Calendar and Gmail connect directly through Google sign-in; no Muse agent is required. Local AI model choice depends on your computer’s memory and GPU.</p>
               </div>
               <details className="cli-setup">
                 <summary>Connect Copilot CLI</summary>

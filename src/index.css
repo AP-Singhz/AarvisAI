@@ -198,6 +198,8 @@ h1, h2, p { margin-top: 0; }
 .integration-row { display: flex; align-items: center; gap: 10px; min-height: 53px; border-top: 1px solid rgba(159,195,207,.08); }
 .integration-icon { display: grid; place-items: center; width: 29px; height: 29px; flex: 0 0 29px; border-radius: 7px; font-family: 'Manrope', sans-serif; font-size: 14px; font-weight: 700; }
 .muse-icon { color: #d1bdff; background: rgba(157,122,255,.14); }
+.gmail-icon { color: #ff9a94; background: rgba(246,115,106,.13); }
+.local-ai-icon { color: var(--cyan); background: rgba(102,228,220,.1); }
 .home-icon { color: #84d9ee; background: rgba(99,197,225,.12); font-size: 18px; }
 .calendar-icon { color: #ff9a94; background: rgba(246,115,106,.13); }
 .integration-copy { display: grid; gap: 3px; min-width: 0; }

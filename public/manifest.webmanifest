@@ -1,0 +1,17 @@
+{
+  "name": "Aarvis AI",
+  "short_name": "Aarvis",
+  "description": "Your personal JARVIS command center.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07111b",
+  "theme_color": "#07111b",
+  "icons": [
+    {
+      "src": "/aarvis-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

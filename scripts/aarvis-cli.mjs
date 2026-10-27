@@ -8,11 +8,26 @@ import { fileURLToPath } from 'node:url'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.env.AARVIS_CLI_PORT ?? 4179)
+const ollamaUrl = new URL(process.env.AARVIS_OLLAMA_URL ?? 'http://127.0.0.1:11434')
+const ollamaModel = process.env.AARVIS_OLLAMA_MODEL ?? 'qwen3:8b'
 const token = randomBytes(32).toString('hex')
 const allowedOrigin = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/
 const runningTasks = new Set()
 const tasks = new Map()
 const maxPromptLength = 4000
+
+if (
+  ollamaUrl.protocol !== 'http:' ||
+  !['127.0.0.1', 'localhost', '[::1]'].includes(ollamaUrl.hostname)
+) {
+  console.error('AARVIS_OLLAMA_URL must point to a local Ollama server.')
+  process.exit(1)
+}
+
+if (!ollamaModel.trim() || ollamaModel.length > 100) {
+  console.error('AARVIS_OLLAMA_MODEL must be between 1 and 100 characters.')
+  process.exit(1)
+}
 
 function runGit(args, options = {}) {
   const result = spawnSync('git', args, {
@@ -92,9 +107,58 @@ function spawnCopilot(worktreePath, prompt) {
     child.once('error', reject)
     child.once('close', (code) => {
       if (code === 0) resolve()
-      else reject(new Error(`Muse Code exited with status ${code ?? 'unknown'}.`))
+      else reject(new Error(`Copilot CLI exited with status ${code ?? 'unknown'}.`))
     })
   })
+}
+
+async function handleAssistantChat(prompt) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 120_000)
+  try {
+    const response = await fetch(new URL('/api/chat', ollamaUrl), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: ollamaModel,
+        stream: false,
+        messages: [
+          {
+            role: 'system',
+            content: [
+              'You are Aarvis, Aaron’s concise personal assistant.',
+              'Be warm, practical, and honest about what integrations are or are not connected.',
+              'Never claim to have created calendar events, read email, controlled devices, played music, or changed code unless the application explicitly confirms that action.',
+              'For actions requiring a connected service, explain that the service must be connected first.',
+            ].join(' '),
+          },
+          { role: 'user', content: prompt },
+        ],
+        options: { num_predict: 350 },
+      }),
+    })
+    const result = await response.json().catch(() => null)
+    if (!response.ok) {
+      const message = result?.error ?? `Ollama returned HTTP ${response.status}.`
+      throw new Error(message)
+    }
+    const answer = result?.message?.content
+    if (typeof answer !== 'string' || !answer.trim()) {
+      throw new Error('Ollama returned an empty assistant response.')
+    }
+    return answer.trim()
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('The local AI request timed out after 2 minutes.')
+    }
+    if (error instanceof TypeError) {
+      throw new Error('Could not reach local Ollama. Start Ollama and pull the configured model.')
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function handleCodeTask(taskId, prompt) {
@@ -146,7 +210,11 @@ function handleRequest(request, response) {
     return
   }
   if (request.method === 'GET' && request.url === '/api/health') {
-    sendJson(response, 200, { ok: true, active: runningTasks.size > 0 }, origin)
+    sendJson(response, 200, {
+      ok: true,
+      active: runningTasks.size > 0,
+      ai: { provider: 'ollama', model: ollamaModel },
+    }, origin)
     return
   }
   if (request.method === 'GET' && request.url?.startsWith('/api/code-tasks/')) {
@@ -155,6 +223,28 @@ function handleRequest(request, response) {
     sendJson(response, task ? 200 : 404, task ?? { error: 'Task not found.' }, origin)
     return
   }
+  if (request.method === 'POST' && request.url === '/api/assistant') {
+    readJson(request).then(async (body) => {
+      if (typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > maxPromptLength) {
+        sendJson(response, 400, { error: `Prompt must be 1-${maxPromptLength} characters.` }, origin)
+        return
+      }
+      try {
+        const answer = await handleAssistantChat(body.prompt.trim())
+        sendJson(response, 200, { answer, provider: 'ollama', model: ollamaModel }, origin)
+      } catch (error) {
+        sendJson(response, 502, {
+          error: error instanceof Error ? error.message : 'Local AI request failed.',
+        }, origin)
+      }
+    }).catch((error) => {
+      if (!response.headersSent) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : 'Invalid request.' }, origin)
+      }
+    })
+    return
+  }
+
   if (request.method !== 'POST' || request.url !== '/api/code-tasks') {
     sendJson(response, 404, { error: 'Not found.' }, origin)
     return
@@ -208,6 +298,8 @@ server.on('error', (error) => {
 server.listen(port, '127.0.0.1', () => {
   console.log(`Aarvis coding CLI listening on http://127.0.0.1:${port}`)
   console.log(`Session token (paste into the dashboard): ${token}`)
+  console.log(`Local AI: Ollama at ${ollamaUrl.origin} using ${ollamaModel}`)
+  console.log('Start Ollama and pull the configured model for local AI chat.')
   console.log('Copilot runs interactively in a separate Git worktree; approve tool requests in this terminal.')
   console.log('When the requested change is finished, type /exit in the Copilot session to close the task.')
   console.log('Changes are never committed, merged, or deployed automatically.')

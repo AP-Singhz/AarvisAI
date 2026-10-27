@@ -25,18 +25,24 @@ Open the local URL printed by Vite. For an iPhone home-screen install, the app w
 - Tap-to-talk voice commands in browsers that provide Web Speech recognition; Aarvis can add a local task or read the task list aloud.
 - Animated listening state and spoken responses.
 - Voice coding requests can be forwarded to GitHub Copilot CLI in a separate Git worktree.
-- Google Calendar, Gmail, local Ollama AI, and Google Home/Nest connection points are placeholders, not active integrations.
+- Google Calendar, Gmail, Google Home/Nest, and Spotify still need service authorization. The local Ollama chat endpoint is implemented but needs Ollama and a downloaded model.
+- On-demand morning and evening spoken briefings; until Google connections exist, these only use Aarvis's local task list and clearly say what data is unavailable.
+- Spotify is explicitly manual-only: neither briefing nor routine code starts playback.
 
-For voice coding, install and sign in to [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli), run `npm run aarvis:cli` in one terminal, and paste the printed session token into the Connections panel. Use a second terminal for `npm run dev`. A spoken feature/fix request launches Copilot Autopilot in an interactive session on a temporary Git worktree. First-run trust and Copilot tool approvals remain enabled and appear in the CLI terminal. When Copilot has finished, type `/exit` in its terminal session to close the task. Review the worktree and run checks yourself; Aarvis never commits, merges, or deploys these changes automatically.
+For local AI, install [Ollama](https://ollama.com/download) and run `ollama pull qwen3:8b`. Qwen3-8B is available under Apache 2.0 and is a reasonable local starting point for a PC with 32 GB RAM and an RTX 3060 Ti; performance depends on quantization and other GPU memory use. The default is configurable with `AARVIS_OLLAMA_MODEL`; for example, in PowerShell set `$env:AARVIS_OLLAMA_MODEL = "another-local-model"` before `npm run aarvis:cli`. Use a different local model without changing the app features. Model releases can still become outdated, so this replaceable provider setup avoids depending on a model that can never be deprecated.
+
+For voice AI and coding, start Ollama, then install and sign in to [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli). Run `npm run aarvis:cli` in one terminal and paste its printed session token into Connections. Use a second terminal for `npm run dev`. General voice questions are sent to the local Ollama model. A spoken feature/fix request launches Copilot Autopilot in an interactive session on a temporary Git worktree. First-run trust and Copilot tool approvals remain enabled and appear in the CLI terminal. When Copilot has finished, type `/exit` in its terminal session to close the task. Review the worktree and run checks yourself; Aarvis never commits, merges, or deploys these changes automatically.
 
 The app does not currently schedule Google Calendar events, create reliable background alarms, send notifications, listen for a wake word, or control Google Home. iPhone web apps cannot run an always-on background wake-word listener. Those capabilities need supported iPhone integrations and explicit service authorization; browser timers are not a safe replacement for iPhone alarms.
 
 ## Next steps
 
-1. Add a secure Google OAuth flow and backend for Calendar event creation and explicitly scoped Gmail features.
+1. Add a secure Google OAuth flow and backend for Calendar event creation and explicitly scoped Gmail features; read back event details and confirm before saving.
 2. Expand the supervised Copilot CLI integration with task history and local test/build validation.
-3. Add a model-provider adapter and optional local Ollama runtime so AI models can be replaced without rewriting app features.
+3. Keep the local Ollama model configurable and add a model-provider adapter so models can be replaced without rewriting app features.
 4. Use Home Assistant for supported Nest thermostat automations; keep the Google Home Mini on its supported Google Assistant path.
 5. Add an iPhone Shortcut as the hands-free entry point, where iOS allows it.
 6. Add a persistent reminder service and a reliable notification path for iPhone.
 7. Validate agent changes with tests and health checks, then support rollback before any change is promoted.
+
+Spotify playback is intended to run only after an explicit user command, including an optional five-minute wind-down request. It must not be part of an automatic morning or evening routine.

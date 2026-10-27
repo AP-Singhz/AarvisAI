@@ -184,8 +184,31 @@ function App() {
     window.speechSynthesis.speak(utterance)
   }
 
+  function runBriefing(kind: 'morning' | 'evening') {
+    const openTasks = tasks.filter((task) => !task.completed)
+    const doneTasks = tasks.filter((task) => task.completed)
+    const trackedTasks = tasks.length
+      ? tasks.map((task) => `${task.completed ? 'Completed' : 'Still open'}: ${task.title}`).join('. ')
+      : 'There are no tasks in the local list yet.'
+    const response = kind === 'morning'
+      ? `Good morning, Master. ${openTasks.length ? `You have ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'}: ${openTasks.map((task) => task.title).join('. ')}.` : 'Your local task list is clear.'} Calendar, weather, email priorities, commute and Nest updates will be included after their connections are set up.`
+      : `Evening debrief, Master. You completed ${doneTasks.length} of ${tasks.length} tracked tasks. ${trackedTasks} Tomorrow’s calendar and inbox follow-ups will appear when Google is connected. I will not start Spotify unless you explicitly ask me to play something.`
+    showNotice(response)
+    speak(response)
+  }
+
   async function handleVoiceCommand(rawCommand: string) {
     const command = rawCommand.trim().replace(/^hey aarvis[,. ]*/i, '')
+    if (/\b(good morning|morning briefing|morning routine|start my day)\b/i.test(command)) {
+      runBriefing('morning')
+      return
+    }
+
+    if (/\b(evening debrief|night routine|good night|wind.?down|wrap up my day)\b/i.test(command)) {
+      runBriefing('evening')
+      return
+    }
+
     const taskMatch = command.match(/^(?:add|create)\s+(?:a\s+)?task\s+(?:to\s+)?(.+)$/i)
     if (taskMatch?.[1]) {
       const title = taskMatch[1].trim().replace(/[.!?]+$/, '')
@@ -204,8 +227,22 @@ function App() {
       return
     }
 
+    if (/\b(spotify|play music|play .*music)\b/i.test(command)) {
+      const response = 'Spotify is not connected yet. I will only start music after you explicitly ask; music will never start as part of a routine.'
+      showNotice(response)
+      speak(response)
+      return
+    }
+
     if (/\b(schedule|calendar|meeting|appointment)\b/i.test(command)) {
       const response = "Google Calendar isn't connected yet, so I haven't created an event. Connect your Google account to enable scheduling."
+      showNotice(response)
+      speak(response)
+      return
+    }
+
+    if (/\b(gmail|email|draft|send an email)\b/i.test(command)) {
+      const response = 'Gmail is not connected yet, so I have not read or drafted any message. Gmail will never send a message without your review.'
       showNotice(response)
       speak(response)
       return
@@ -252,9 +289,32 @@ function App() {
       return
     }
 
-    const response = "I heard you, but I can currently add tasks or read your task list. Calendar and coding integrations aren't connected yet."
-    showNotice(response)
-    speak(response)
+    if (!cliToken) {
+      const response = "I can manage your local tasks and read briefings, but the local AI is not connected yet. Start Ollama and connect the Aarvis local CLI."
+      showNotice(response)
+      speak(response)
+      return
+    }
+    try {
+      const response = await fetch('/api/assistant', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cliToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ prompt: command }),
+      })
+      const result: { answer?: string; error?: string } = await response.json()
+      if (!response.ok) throw new Error(result.error ?? `Local AI request failed (${response.status}).`)
+      const answer = result.answer
+      if (!answer) throw new Error('Local AI returned an empty response.')
+      showNotice(answer)
+      speak(answer)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Local AI request failed.'
+      showNotice(message)
+      speak(message)
+    }
   }
 
   function startVoice() {
@@ -479,6 +539,27 @@ function App() {
             </article>
           </section>
 
+          <section className="routine-grid" aria-label="Daily briefings and routines">
+            <article className="routine-card morning-routine">
+              <div className="routine-topline"><span className="routine-icon">☼</span><span className="routine-label">START YOUR DAY</span></div>
+              <h2>Morning briefing</h2>
+              <p>Calendar · weather · priorities · inbox · commute · Nest</p>
+              <button type="button" onClick={() => runBriefing('morning')}>Preview briefing <span>↗</span></button>
+            </article>
+            <article className="routine-card evening-routine">
+              <div className="routine-topline"><span className="routine-icon">☾</span><span className="routine-label">WIND DOWN</span></div>
+              <h2>Evening debrief</h2>
+              <p>Wins · unfinished tasks · tomorrow · follow-ups · thermostat</p>
+              <button type="button" onClick={() => runBriefing('evening')}>Preview debrief <span>↗</span></button>
+            </article>
+            <article className="routine-card music-routine">
+              <div className="routine-topline"><span className="routine-icon">♫</span><span className="routine-label">ALWAYS YOUR CALL</span></div>
+              <h2>Spotify, on request</h2>
+              <p>No automatic playback. Ask for calm music when you want it—even for five minutes.</p>
+              <span className="music-manual-label"><span className="manual-dot" /> NEVER AUTO-STARTS</span>
+            </article>
+          </section>
+
           <div className="content-grid">
             <section className="panel task-panel" id="tasks">
               <div className="panel-header">
@@ -542,7 +623,7 @@ function App() {
                   <p className="eyebrow">MAKE IT YOURS</p>
                   <h2>Connections</h2>
                 </div>
-                <span className="connection-count">0 / 4</span>
+                <span className="connection-count">0 / 5</span>
               </div>
               <p className="panel-description">Connect the services that make Aarvis useful in your everyday routine.</p>
               <div className="integration-row">
@@ -557,7 +638,7 @@ function App() {
               </div>
               <div className="integration-row">
                 <div className="integration-icon local-ai-icon">✳</div>
-                <div className="integration-copy"><strong>Local AI · Ollama</strong><span>Local model, switchable provider</span></div>
+                <div className="integration-copy"><strong>Local AI · Ollama</strong><span>Qwen3 8B candidate · switchable provider</span></div>
                 <span className="connect-label">COMING UP</span>
               </div>
               <div className="integration-row">
@@ -565,14 +646,19 @@ function App() {
                 <div className="integration-copy"><strong>Google Home / Nest</strong><span>Thermostat &amp; home routines</span></div>
                 <span className="connect-label">COMING UP</span>
               </div>
+              <div className="integration-row">
+                <div className="integration-icon spotify-icon">♫</div>
+                <div className="integration-copy"><strong>Spotify</strong><span>Manual voice requests only · never routine-triggered</span></div>
+                <span className="connect-label">COMING UP</span>
+              </div>
               <div className="integration-tip">
                 <span className="tip-icon">i</span>
-                <p>Google Calendar and Gmail connect directly through Google sign-in; no Muse agent is required. Local AI model choice depends on your computer’s memory and GPU.</p>
+                <p>Direct Google connections need your authorization. Qwen3 8B is an Apache-2.0 local-model starting point for your 32 GB RAM and RTX 3060 Ti. Aarvis can switch models without changing integrations.</p>
               </div>
               <details className="cli-setup">
-                <summary>Connect Copilot CLI</summary>
-                <p>Run <code>npm run aarvis:cli</code> in this project terminal. Paste its session token here. Voice coding requests run on a separate Git branch; approve Copilot tool requests in the terminal.</p>
-                <label htmlFor="cli-token">Local CLI session token</label>
+                <summary>Set up local AI &amp; coding assistant</summary>
+                <p>Install Ollama, then run <code>ollama pull qwen3:8b</code>. Start <code>npm run aarvis:cli</code> in this project terminal and paste its session token here. Voice coding requests use Copilot CLI on a separate Git branch; approve its tool requests in that terminal.</p>
+                <label htmlFor="cli-token">Local bridge session token</label>
                 <input
                   id="cli-token"
                   type="password"

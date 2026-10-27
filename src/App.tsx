@@ -638,7 +638,7 @@ function App() {
               </div>
               <div className="integration-row">
                 <div className="integration-icon local-ai-icon">✳</div>
-                <div className="integration-copy"><strong>Local AI · Ollama</strong><span>Qwen3 8B candidate · switchable provider</span></div>
+                <div className="integration-copy"><strong>Local AI · Ollama</strong><span>Qwen3 4B · switchable provider</span></div>
                 <span className="connect-label">COMING UP</span>
               </div>
               <div className="integration-row">
@@ -653,11 +653,11 @@ function App() {
               </div>
               <div className="integration-tip">
                 <span className="tip-icon">i</span>
-                <p>Direct Google connections need your authorization. Qwen3 8B is an Apache-2.0 local-model starting point for your 32 GB RAM and RTX 3060 Ti. Aarvis can switch models without changing integrations.</p>
+                <p>Direct Google connections need your authorization. Qwen3 4B is an Apache-2.0 local-model starting point for your 32 GB RAM and RTX 3060 Ti. Aarvis can switch models without changing integrations.</p>
               </div>
               <details className="cli-setup">
                 <summary>Set up local AI &amp; coding assistant</summary>
-                <p>Install Ollama, then run <code>ollama pull qwen3:8b</code>. Start <code>npm run aarvis:cli</code> in this project terminal and paste its session token here. Voice coding requests use Copilot CLI on a separate Git branch; approve its tool requests in that terminal.</p>
+                <p>Install Ollama, then run <code>ollama pull qwen3:4b</code>. Start <code>npm run aarvis:cli</code> in this project terminal and paste its session token here. Voice coding requests use Copilot CLI on a separate Git branch; approve its tool requests in that terminal.</p>
                 <label htmlFor="cli-token">Local bridge session token</label>
                 <input
                   id="cli-token"

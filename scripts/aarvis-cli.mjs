@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.env.AARVIS_CLI_PORT ?? 4179)
 const ollamaUrl = new URL(process.env.AARVIS_OLLAMA_URL ?? 'http://127.0.0.1:11434')
-const ollamaModel = process.env.AARVIS_OLLAMA_MODEL ?? 'qwen3:8b'
+const ollamaModel = process.env.AARVIS_OLLAMA_MODEL ?? 'qwen3:4b'
 const token = randomBytes(32).toString('hex')
 const allowedOrigin = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/
 const runningTasks = new Set()

@@ -67,7 +67,7 @@ Run `powershell -ExecutionPolicy Bypass -File scripts\install-shortcuts.ps1` onc
 
 ## Sleep
 
-The **Sleep** button (or saying "goodnight" / "turn off the screens", including through Siri) turns every monitor off. Move the mouse or press a key to wake them. This does not put the PC to sleep, so Aarvis and the Siri shortcut keep working.
+The **Sleep** button (or saying "goodnight" / "go to sleep", including through Siri) dims the Aarvis window on a black screen with an adjustable brightness slider and turns off your other displays. It keeps the display the Aarvis window is currently on, so it works wherever you place it; `scripts/displays.ps1` finds that display, switches the rest off, and remembers the layout in `.aarvis/display-layout.json`. Press any key, click **Wake**, or say "Hey Aarvis, wake up" (or "wake up" to Siri) and the original layout is restored. This does not put the PC to sleep, so Aarvis and the Siri shortcut keep working.
 
 ## Next steps
 

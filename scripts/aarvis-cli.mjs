@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -262,17 +262,27 @@ async function proposeDraft(prompt) {
   return { proposal, summary: `A draft to ${proposal.to} with subject ${proposal.subject}. It will be saved as a draft, not sent` }
 }
 
-// Turns every monitor off; any mouse or keyboard input wakes them. The short delay lets the click that triggered it finish.
-function monitorsOff() {
-  if (process.platform !== 'win32') throw new Error('Turning off monitors is only supported on Windows.')
-  const script = [
-    "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool PostMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);'",
-    'Start-Sleep -Seconds 3',
-    '[void][W.U]::PostMessage([IntPtr]0xFFFF, 0x0112, [IntPtr]0xF170, [IntPtr]2)',
-  ].join('; ')
-  // Encoded so quotes survive Windows argument parsing.
-  const encoded = Buffer.from(script, 'utf16le').toString('base64')
-  spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { stdio: 'ignore', windowsHide: true }).unref()
+// Sleep mode keeps the display the Aarvis window is on and switches the others off; waking restores the
+// original layout. The work is done by scripts/displays.ps1, which remembers the layout in .aarvis/.
+const displayLayoutFile = path.join(projectRoot, '.aarvis', 'display-layout.json')
+let sleeping = false
+
+function runDisplays(action) {
+  if (process.platform !== 'win32') throw new Error('Sleep mode is only supported on Windows.')
+  spawn('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(projectRoot, 'scripts', 'displays.ps1'),
+    '-Action', action, '-Root', projectRoot,
+  ], { stdio: 'ignore', windowsHide: true }).unref()
+}
+
+function sleepScreens() {
+  runDisplays('sleep')
+  sleeping = true
+}
+
+function wakeScreens() {
+  runDisplays('wake')
+  sleeping = false
 }
 
 let siriPending = null
@@ -297,8 +307,12 @@ async function siriAnswer(text) {
     siriPending = null
   }
   if (/^(?:good ?night|go to sleep|turn off (?:the |my )?(?:monitors?|screens?|displays?)|(?:monitors?|screens?|displays?) off)\b/i.test(t)) {
-    monitorsOff()
-    return 'Goodnight, Master. Turning the screens off. Move the mouse to wake them.'
+    sleepScreens()
+    return 'Goodnight, Master. Your other screens are off and Aarvis is dimmed. Say wake up when you want them back.'
+  }
+  if (/^(?:wake up|wake the (?:monitors?|screens?|displays?)|(?:monitors?|screens?|displays?) on|turn on (?:the |my )?(?:monitors?|screens?|displays?))\b/i.test(t)) {
+    wakeScreens()
+    return 'Welcome back, Master. Your screens are on.'
   }
   const wantsEvent = /^(?:please\s+)?(?:schedule|book|add|create|set up|put|remind me)\b/i.test(t) && !/\b(email|mail|draft)\b/i.test(t)
   const wantsDraft = /^(?:please\s+)?(?:draft|write|compose)\b.*\b(email|mail)\b|^(?:please\s+)?(?:email|send an email to)\b/i.test(t)
@@ -553,12 +567,21 @@ async function handleRequestInner(request, response) {
     }, origin)
     return
   }
-  if (request.method === 'POST' && request.url === '/api/system/sleep') {
+  if (request.url?.startsWith('/api/system/')) {
     try {
-      monitorsOff()
-      sendJson(response, 200, { message: 'Screens turning off. Move the mouse or press a key to wake them.' }, origin)
+      if (request.method === 'GET' && request.url === '/api/system/state') {
+        sendJson(response, 200, { sleeping: sleeping || existsSync(displayLayoutFile) }, origin)
+      } else if (request.method === 'POST' && request.url === '/api/system/sleep') {
+        sleepScreens()
+        sendJson(response, 200, { sleeping: true, message: 'Sleep mode on. Your other screens are off.' }, origin)
+      } else if (request.method === 'POST' && request.url === '/api/system/wake') {
+        wakeScreens()
+        sendJson(response, 200, { sleeping: false, message: 'Welcome back. Your screens are on.' }, origin)
+      } else {
+        sendJson(response, 404, { error: 'Not found.' }, origin)
+      }
     } catch (error) {
-      sendJson(response, 400, { error: error instanceof Error ? error.message : 'Could not turn off the monitors.' }, origin)
+      sendJson(response, 400, { error: error instanceof Error ? error.message : 'Display change failed.' }, origin)
     }
     return
   }

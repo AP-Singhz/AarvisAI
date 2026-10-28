@@ -72,6 +72,31 @@ const isHomeScreenApp = isIOSDevice && Boolean((navigator as Navigator & { stand
 const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
 const eventDate = (event: WeekEvent) => new Date(event.allDay ? `${event.start}T00:00:00` : event.start)
 
+function SleepScreen({ now, brightness, onBrightness, onWake }: {
+  now: Date
+  brightness: number
+  onBrightness: (value: number) => void
+  onWake: () => void
+}) {
+  return (
+    <div className="sleep-screen" role="dialog" aria-label="Sleep mode">
+      <div className="sleep-content" style={{ opacity: brightness / 100 }}>
+        <div className="sleep-reactor"><ArcReactor /></div>
+        <time className="sleep-clock">{formatClock(now)}</time>
+        <p className="sleep-date">{formatDate(now).toUpperCase()}</p>
+        <p className="sleep-note">SLEEP MODE · SAY “HEY AARVIS, WAKE UP” OR PRESS ANY KEY</p>
+      </div>
+      <div className="sleep-controls">
+        <label>
+          BRIGHTNESS
+          <input type="range" min={3} max={100} value={brightness} onChange={(event) => onBrightness(Number(event.target.value))} />
+        </label>
+        <button type="button" onClick={onWake}>Wake</button>
+      </div>
+    </div>
+  )
+}
+
 function ArcReactor() {
   const ticks = Array.from({ length: 72 }, (_, index) => index)
   const triangle = '200,128 262,236 138,236'
@@ -224,6 +249,11 @@ function App() {
   }, [])
 
   const [wakeHeard, setWakeHeard] = useState(false)
+  const [sleepMode, setSleepMode] = useState(false)
+  const [sleepBrightness, setSleepBrightness] = useState(() => {
+    try { return Math.min(100, Math.max(3, Number(localStorage.getItem('aarvis.sleep.brightness')) || 35)) } catch { return 35 }
+  })
+  const sleepChangedAt = useRef(0)
   const wakeActive = !isHomeScreenApp && wakeOn && (micState === 'granted' || micArmed)
 
   useEffect(() => {
@@ -584,17 +614,61 @@ function App() {
     }
   }
 
-  async function sleepMonitors() {
+  async function enterSleep() {
+    sleepChangedAt.current = Date.now()
+    setSleepMode(true)
+    void document.documentElement.requestFullscreen?.().catch(() => undefined)
     try {
-      const result = await bridge<{ message: string }>('/api/system/sleep', {})
-      showNotice(result.message)
-      void speak('Goodnight, Master.')
+      await bridge<{ message: string }>('/api/system/sleep', {})
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not turn off the monitors.'
+      setSleepMode(false)
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
+      const message = error instanceof Error ? error.message : 'Could not start sleep mode.'
       showNotice(message)
       void speak(message)
     }
   }
+
+  async function wakeUp() {
+    sleepChangedAt.current = Date.now()
+    setSleepMode(false)
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
+    try {
+      await bridge<{ message: string }>('/api/system/wake', {})
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not wake the screens.')
+    }
+  }
+
+  function changeSleepBrightness(value: number) {
+    setSleepBrightness(value)
+    try { localStorage.setItem('aarvis.sleep.brightness', String(value)) } catch { /* ignore */ }
+  }
+
+  useEffect(() => {
+    // Keeps the dimmed screen in sync when sleep or wake is triggered elsewhere, such as through Siri.
+    if (!cliToken) return
+    const timer = window.setInterval(() => {
+      if (Date.now() - sleepChangedAt.current < 6000) return
+      bridge<{ sleeping: boolean }>('/api/system/state').then(
+        (state) => setSleepMode(state.sleeping),
+        () => undefined,
+      )
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [cliToken])
+
+  useEffect(() => {
+    if (!sleepMode) return
+    const onKey = (event: KeyboardEvent) => {
+      // Arrow keys still adjust the brightness slider; any other key wakes.
+      const onSlider = (event.target as HTMLElement | null)?.tagName === 'INPUT'
+      if (onSlider && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) return
+      void wakeUp()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sleepMode])
 
   async function connectSpotify() {
     try {
@@ -726,8 +800,13 @@ function App() {
       return
     }
 
+    if (/\b(wake up|wake the (screens?|monitors?|displays?)|(screens?|monitors?|displays?) on|turn on (the |my )?(screens?|monitors?|displays?))\b/i.test(command)) {
+      void wakeUp()
+      return
+    }
+
     if (/\b(good ?night|go to sleep|turn off (the |my )?(monitors?|screens?|displays?)|(monitors?|screens?|displays?) off)\b/i.test(command)) {
-      void sleepMonitors()
+      void enterSleep()
       return
     }
 
@@ -1076,7 +1155,7 @@ function App() {
               <p className="welcome-subtitle">Your personal command center is ready when you are.</p>
             </div>
             <div className="welcome-actions">
-              <button className="secondary-button" type="button" onClick={() => void sleepMonitors()} title="Turn the monitors off. Move the mouse to wake them.">
+              <button className="secondary-button" type="button" onClick={() => void enterSleep()} title="Dim this window and turn off your other displays until you press Wake.">
                 <span aria-hidden="true">☾</span> Sleep
               </button>
               <button className="primary-button" onClick={() => taskInput.current?.focus()}>
@@ -1397,6 +1476,9 @@ function App() {
           </footer>
         </div>
       </section>
+      {sleepMode && (
+        <SleepScreen now={now} brightness={sleepBrightness} onBrightness={changeSleepBrightness} onWake={() => void wakeUp()} />
+      )}
     </main>
   )
 }

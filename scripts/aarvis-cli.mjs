@@ -230,7 +230,7 @@ const localStamp = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-
 async function proposeEvent(prompt) {
   const now = new Date()
   const parsed = await ollamaJson(
-    `Extract a calendar event from the request. Current local date and time: ${localStamp(now)} (${now.toLocaleDateString('en-US', { weekday: 'long' })}). Reply with JSON only: {"title": string, "start": "YYYY-MM-DDTHH:mm", "durationMinutes": number}. Resolve relative dates like tomorrow or next Friday. Default duration is 60. If the request lacks a clear date or time, reply {"error": "reason"}.`,
+    `Extract a calendar event from the request. Current local date and time: ${localStamp(now)} (${now.toLocaleDateString('en-US', { weekday: 'long' })}). Reply with JSON only: {"title": string, "start": "YYYY-MM-DDTHH:mm", "durationMinutes": number}. The title must be a short noun phrase such as "Dentist appointment" or "Lunch with Sam", never including the date, the time, or words like schedule, book, or add. Resolve relative dates like tomorrow or next Friday. Default duration is 60. If the request lacks a clear date or time, reply {"error": "reason"}.`,
     prompt,
   )
   if (parsed.error) throw new Error(String(parsed.error))

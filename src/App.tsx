@@ -219,6 +219,14 @@ function App() {
     return () => { if (status) status.onchange = null }
   }, [])
 
+  const [wakeHeard, setWakeHeard] = useState(false)
+  const wakeActive = !isHomeScreenApp && wakeOn && (micState === 'granted' || micArmed)
+
+  useEffect(() => {
+    // On desktop, ask once so the wake word can run without a tap; the browser remembers the answer.
+    if (!isIOSDevice && wakeOn && micState === 'prompt') void enableMicrophone()
+  }, [micState, wakeOn])
+
   async function enableMicrophone() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -240,6 +248,7 @@ function App() {
     if (!Recognition) return
     let active = true
     let armed = false
+    let armedTimer: number | undefined
     let startedAt = 0
     let quickEnds = 0
     const wake = /\b(?:hey|hay|hi|okay|ok)?[\s,]*(?:aarvis|arvis|jarvis|harvis|alvis|ar vis|aar vis|service)\b[\s,.!?]*/i
@@ -259,10 +268,14 @@ function App() {
             commandHandlerRef.current(command)
           } else {
             armed = true
-            showNotice('Yes, Master?')
+            setWakeHeard(true)
+            window.clearTimeout(armedTimer)
+            armedTimer = window.setTimeout(() => { armed = false; setWakeHeard(false) }, 8000)
           }
         } else if (armed) {
           armed = false
+          window.clearTimeout(armedTimer)
+          setWakeHeard(false)
           setVoiceState('processing')
           setTranscript(text)
           commandHandlerRef.current(text)
@@ -295,6 +308,8 @@ function App() {
     try { recognition.start() } catch { /* ignore */ }
     return () => {
       active = false
+      window.clearTimeout(armedTimer)
+      setWakeHeard(false)
       recognition.onend = null
       try { recognition.stop() } catch { /* ignore */ }
     }
@@ -1044,7 +1059,7 @@ function App() {
             <div className="jv-scan" aria-hidden="true" />
             <div className="jv-title">
               <span className="jv-wordmark">A A R V I S</span>
-              <span className="jv-subtitle">PERSONAL INTELLIGENCE · {voiceState === 'idle' ? 'STANDING BY' : voiceState.toUpperCase()}</span>
+              <span className="jv-subtitle">PERSONAL INTELLIGENCE · {wakeHeard ? 'AWAKE' : voiceState === 'idle' ? (wakeActive ? 'SAY “HEY AARVIS”' : 'STANDING BY') : voiceState.toUpperCase()}</span>
             </div>
 
             <div className="jv-side jv-left">
@@ -1078,7 +1093,7 @@ function App() {
                 <ArcReactor />
               </button>
               <div className="hero-copy jv-copy">
-                <h2>{voiceState === 'listening' ? 'I’m listening.' : voiceState === 'speaking' ? 'At your service.' : voiceState === 'processing' ? 'On it, Master.' : 'At your command.'}</h2>
+                <h2>{wakeHeard ? 'Yes, Master?' : voiceState === 'listening' ? 'I’m listening.' : voiceState === 'speaking' ? 'At your service.' : voiceState === 'processing' ? 'On it, Master.' : 'At your command.'}</h2>
                 <p>{transcript ? `“${transcript}”` : 'Tap the core, say “Hey Aarvis”, or ask Siri to “Ask Aarvis”.'}</p>
                 <div className="voice-actions">
                   <button

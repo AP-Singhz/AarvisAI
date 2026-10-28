@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
+import { createArtistMatcher, norm } from './artists.mjs'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -140,13 +141,19 @@ export function createSpotify({ projectRoot, port }) {
     return device
   }
 
-  const norm = (value) => String(value).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+  const artists = createArtistMatcher(projectRoot)
   const isCover = (track) => /made popular|originally performed|karaoke|tribute|in the style of|backing (?:track|version)|instrumental version/i.test(track.name)
     || track.artists.some((artist) => /karaoke|tribute|party tyme|cover|sing[- ]?along/i.test(artist.name))
 
   async function search(q, type, limit) {
     const result = await api(`/search?${new URLSearchParams({ q, type, limit: String(limit) })}`)
     return result[`${type}s`]?.items?.filter(Boolean) ?? []
+  }
+
+  // A limit of 1 sometimes returns the wrong artist, so fetch a few and prefer an exact name match.
+  async function findArtist(name) {
+    const items = await search(name, 'artist', 5)
+    return items.find((item) => norm(item.name) === norm(name)) ?? items[0]
   }
 
   function pickTrack(items, artist) {
@@ -175,14 +182,16 @@ export function createSpotify({ projectRoot, port }) {
 
     const artistOnly = /^(?:songs?|tracks?|music|something|anything|stuff|hits)\s+(?:by|from)\s+(.+)$/i.exec(text)
     if (artistOnly) {
-      const item = (await search(artistOnly[1], 'artist', 1))[0]
-      if (!item) throw new Error(`I couldn't find the artist ${artistOnly[1]} on Spotify.`)
+      const name = artists.correct(artistOnly[1]) ?? artistOnly[1]
+      const item = await findArtist(name)
+      if (!item) throw new Error(`I couldn't find the artist ${name} on Spotify.`)
       return { item, label: item.name, context: true }
     }
 
     const byArtist = /^(.+?)\s+by\s+(.+)$/i.exec(text)
     if (byArtist) {
-      const [, title, artist] = byArtist
+      const title = byArtist[1]
+      const artist = artists.correct(byArtist[2]) ?? byArtist[2]
       let tracks = await search(`track:"${title}" artist:"${artist}"`, 'track', 10)
       if (!tracks.length) tracks = await search(`${title} ${artist}`, 'track', 10)
       const track = pickTrack(tracks, artist)
@@ -190,8 +199,13 @@ export function createSpotify({ projectRoot, port }) {
       return { item: track, label: `${track.name} by ${track.artists[0]?.name}`, context: false }
     }
 
-    const [artists, tracks] = await Promise.all([search(text, 'artist', 1), search(text, 'track', 10)])
-    const artist = artists[0]
+    const known = artists.correct(text, 0.75)
+    if (known) {
+      const item = await findArtist(known)
+      if (item) return { item, label: item.name, context: true }
+    }
+
+    const [artist, tracks] = await Promise.all([findArtist(text), search(text, 'track', 10)])
     const track = pickTrack(tracks)
     if (artist && norm(artist.name) === norm(text) && (!track || norm(track.name) !== norm(text))) {
       return { item: artist, label: artist.name, context: true }
@@ -243,5 +257,5 @@ export function createSpotify({ projectRoot, port }) {
     return entry[2]
   }
 
-  return { status, startAuth, finishAuth, devices, resolve, play, control }
+  return { status, startAuth, finishAuth, devices, search, resolve, play, control }
 }

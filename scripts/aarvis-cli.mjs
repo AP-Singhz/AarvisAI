@@ -267,10 +267,12 @@ function monitorsOff() {
   if (process.platform !== 'win32') throw new Error('Turning off monitors is only supported on Windows.')
   const script = [
     "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool PostMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);'",
-    'Start-Sleep -Seconds 2',
-    '[W.U]::PostMessage([IntPtr]0xFFFF, 0x0112, [IntPtr]0xF170, [IntPtr]2) | Out-Null',
+    'Start-Sleep -Seconds 3',
+    '[void][W.U]::PostMessage([IntPtr]0xFFFF, 0x0112, [IntPtr]0xF170, [IntPtr]2)',
   ].join('; ')
-  spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+  // Encoded so quotes survive Windows argument parsing.
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { stdio: 'ignore', windowsHide: true }).unref()
 }
 
 let siriPending = null

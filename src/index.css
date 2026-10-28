@@ -306,6 +306,12 @@ h1, h2, p { margin-top: 0; }
   .hero-copy h2 { font-size: 19px; }
   .hero-copy p { max-width: 235px; font-size: 9px; }
   .wake-word-note { font-size: 6px; }
+  .hud-wordmark { display: none; }
+  .hud-wave { right: 20px; bottom: 8px; left: 20px; height: 18px; opacity: .5; }
+  .hud-wave span:nth-child(n+25) { display: none; }
+  .hero-card { padding-bottom: 36px; }
+  .voice-actions { max-width: 70%; }
+  .wake-word-note { margin-bottom: 6px; }
   .core-art { right: -69px; opacity: .47; transform: translateY(-50%) scale(.68); }
   .hero-grid { left: 22%; }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 10px; }

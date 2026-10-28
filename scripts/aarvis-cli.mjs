@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdirSync } from 'node:fs'
@@ -12,6 +12,7 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const port = Number(process.env.AARVIS_CLI_PORT ?? 4179)
 const google = createGoogle({ projectRoot, port })
 const spotify = createSpotify({ projectRoot, port })
+const siriKey = process.env.AARVIS_SIRI_KEY ?? ''
 const proposals = new Map()
 const ollamaUrl = new URL(process.env.AARVIS_OLLAMA_URL ?? 'http://127.0.0.1:11434')
 const ollamaModel = process.env.AARVIS_OLLAMA_MODEL ?? 'qwen3:4b'
@@ -259,6 +260,59 @@ async function proposeDraft(prompt) {
   return { proposal, summary: `A draft to ${proposal.to} with subject ${proposal.subject}. It will be saved as a draft, not sent` }
 }
 
+async function siriAnswer(text) {
+  const t = text.trim()
+  const play = /^(?:please\s+)?(?:play|put on)\s+(.+)$/i.exec(t)
+  const control = /^(?:please\s+)?(pause|stop|resume|continue|next|skip|previous)\b/i.exec(t)
+  if (play || control) {
+    if (!spotify.status().connected) return 'Spotify is not connected, Master.'
+    if (control) {
+      const word = control[1].toLowerCase()
+      const action = { stop: 'pause', continue: 'resume', skip: 'next' }[word] ?? word
+      return spotify.control(action)
+    }
+    return spotify.play(play[1].replace(/\s+on\s+spotify$/i, '').trim())
+  }
+  if (/\b(calendar|schedule|agenda|appointments?|events?)\b|\bwhat'?s (on|up)\b/i.test(t)) {
+    if (!google.status().connected) return 'Google is not connected, Master.'
+    const tomorrow = /tomorrow/i.test(t)
+    const start = new Date()
+    start.setHours(0, 0, 0, 0)
+    if (tomorrow) start.setDate(start.getDate() + 1)
+    const end = new Date(start)
+    end.setDate(end.getDate() + 1)
+    const events = await google.listEvents(start.toISOString(), end.toISOString())
+    const day = tomorrow ? 'tomorrow' : 'today'
+    if (!events.length) return `Nothing is scheduled ${day}, Master.`
+    const time = (iso) => new Date(iso).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }).replace(/\./g, '').replace(/\s+/g, ' ')
+    return `${day === 'today' ? 'Today' : 'Tomorrow'} you have ${events.map((e) => (e.allDay ? `${e.title} all day` : `${e.title} at ${time(e.start)}`)).join(', ')}.`
+  }
+  if (/\b(email|emails|inbox|gmail|mail)\b/i.test(t)) {
+    if (!google.status().connected) return 'Google is not connected, Master.'
+    const inbox = await google.inboxSummary()
+    const top = inbox.messages.slice(0, 3).map((m) => `${m.subject} from ${m.from}`).join('; ')
+    return `You have about ${inbox.unreadEstimate} unread emails. Latest: ${top}.`
+  }
+  return handleAssistantChat(t)
+}
+
+async function handleSiri(request, response) {
+  const supplied = Buffer.from(String(request.headers['x-aarvis-key'] ?? ''))
+  const expected = Buffer.from(siriKey)
+  if (!siriKey || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    sendJson(response, 401, { error: 'Invalid Aarvis key.' })
+    return
+  }
+  const body = await readJson(request)
+  const text = typeof body.text === 'string' ? body.text.trim() : ''
+  if (!text || text.length > 500) {
+    sendJson(response, 400, { answer: 'I did not catch that, Master.' })
+    return
+  }
+  const answer = await siriAnswer(text.replace(/^(hey\s+)?aarvis[,.\s]*/i, ''))
+  sendJson(response, 200, { answer: answer.replace(/\p{Extended_Pictographic}/gu, '').trim() })
+}
+
 async function handleGoogleRoute(request, response, origin) {
   const url = request.url ?? ''
   if (request.method === 'GET' && url === '/api/google/status') {
@@ -389,6 +443,14 @@ async function handleRequestInner(request, response) {
   }
   if (request.method === 'GET' && request.url?.startsWith('/auth/spotify/callback')) {
     handleSpotifyCallback(request, response)
+    return
+  }
+  if (request.method === 'POST' && request.url === '/api/siri') {
+    try {
+      await handleSiri(request, response)
+    } catch (error) {
+      if (!response.headersSent) sendJson(response, 200, { answer: error instanceof Error ? error.message : 'Something went wrong.' })
+    }
     return
   }
   const origin = request.headers.origin

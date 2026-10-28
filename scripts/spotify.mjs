@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -109,16 +110,33 @@ export function createSpotify({ projectRoot, port }) {
     return list
   }
 
-  async function pickDevice() {
+  const sleep = (ms) => new Promise((resolveTimer) => setTimeout(resolveTimer, ms))
+
+  function launchSpotify() {
+    if (process.platform !== 'win32') return
+    spawn('cmd.exe', ['/c', 'start', '', 'spotify:'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+  }
+
+  async function findDevice() {
     const list = (await devices()).filter((d) => !d.is_restricted)
     const wanted = (process.env.SPOTIFY_DEVICE ?? '').trim().toLowerCase()
     const named = wanted ? list.find((d) => d.name.toLowerCase().includes(wanted)) : undefined
-    // Only auto-play on your own computer or phone, never on a shared speaker.
-    const mine = list.filter((d) => ['Computer', 'Smartphone', 'Tablet'].includes(d.type))
-    const device = named ?? mine.find((d) => d.is_active) ?? mine[0]
+    // Only this PC is used by default, never a shared speaker or another device.
+    const mine = list.filter((d) => d.type === 'Computer')
+    return { device: named ?? mine.find((d) => d.is_active) ?? mine[0], list }
+  }
+
+  async function pickDevice() {
+    let { device, list } = await findDevice()
+    if (device) return device
+    launchSpotify()
+    for (let attempt = 0; attempt < 14 && !device; attempt += 1) {
+      await sleep(2000)
+      ;({ device, list } = await findDevice())
+    }
     if (!device) {
       const seen = list.length ? ` I can only see ${list.map((d) => d.name).join(' and ')}.` : ''
-      throw new Error(`I can't find Spotify on your computer or phone.${seen} Open Spotify there, play anything for a second, and try again.`)
+      throw new Error(`I opened Spotify but it is not showing up as a device yet.${seen} Sign in to the Spotify app on this PC and try again.`)
     }
     return device
   }
@@ -182,8 +200,6 @@ export function createSpotify({ projectRoot, port }) {
     if (!track) throw new Error(`I couldn't find "${text}" on Spotify.`)
     return { item: track, label: `${track.name} by ${track.artists[0]?.name}`, context: false }
   }
-
-  const sleep = (ms) => new Promise((resolveTimer) => setTimeout(resolveTimer, ms))
 
   async function startPlayback(deviceId, body) {
     const put = () => api(`/me/player/play?device_id=${encodeURIComponent(deviceId)}`, { method: 'PUT', body: JSON.stringify(body) })

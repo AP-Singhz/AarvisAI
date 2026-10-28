@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import type { KokoroTTS as KokoroModel } from 'kokoro-js'
 
 type Task = {
   id: string
@@ -35,6 +36,23 @@ type SpeechRecognitionWindow = Window & {
 }
 
 const STORAGE_KEY = 'aarvis.tasks.v1'
+const VOICE_MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX'
+let voiceModelPromise: Promise<KokoroModel> | null = null
+
+function loadVoiceModel() {
+  if (!voiceModelPromise) {
+    voiceModelPromise = import('kokoro-js')
+      .then(({ KokoroTTS }) => KokoroTTS.from_pretrained(VOICE_MODEL_ID, {
+        dtype: 'q8',
+        device: 'wasm',
+      }))
+      .catch((error: unknown) => {
+        voiceModelPromise = null
+        throw error
+      })
+  }
+  return voiceModelPromise
+}
 
 function isTask(value: unknown): value is Task {
   if (typeof value !== 'object' || value === null) return false
@@ -71,6 +89,8 @@ function App() {
   const [notice, setNotice] = useState('')
   const [voiceState, setVoiceState] = useState<VoiceState>('idle')
   const [transcript, setTranscript] = useState('')
+  const [speechStatus, setSpeechStatus] = useState<'ready' | 'loading' | 'playing'>('ready')
+  const [voiceEngineStatus, setVoiceEngineStatus] = useState('LOCAL NEURAL VOICE · BRITISH ENGLISH')
   const [cliToken, setCliToken] = useState(() => {
     try {
       return sessionStorage.getItem('aarvis.cli-token.v1') ?? ''
@@ -83,6 +103,9 @@ function App() {
   const taskInput = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const noticeTimer = useRef<number | undefined>(undefined)
+  const speechAudioRef = useRef<HTMLAudioElement | null>(null)
+  const speechObjectUrlRef = useRef<string | null>(null)
+  const speechRequestRef = useRef(0)
 
   useEffect(() => {
     try {
@@ -162,6 +185,8 @@ function App() {
     return () => {
       recognitionRef.current?.stop()
       window.clearTimeout(noticeTimer.current)
+      speechAudioRef.current?.pause()
+      if (speechObjectUrlRef.current) URL.revokeObjectURL(speechObjectUrlRef.current)
     }
   }, [])
 
@@ -171,17 +196,78 @@ function App() {
     noticeTimer.current = window.setTimeout(() => setNotice(''), 5000)
   }
 
-  function speak(message: string) {
-    if (!('speechSynthesis' in window)) {
-      setVoiceState('idle')
-      return
+  function clearSpeechAudio() {
+    const audio = speechAudioRef.current
+    if (audio) {
+      audio.onended = null
+      audio.onerror = null
+      audio.pause()
+      audio.src = ''
+      speechAudioRef.current = null
     }
-    window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(message)
-    utterance.onstart = () => setVoiceState('speaking')
-    utterance.onend = () => setVoiceState('idle')
-    utterance.onerror = () => setVoiceState('idle')
-    window.speechSynthesis.speak(utterance)
+    if (speechObjectUrlRef.current) {
+      URL.revokeObjectURL(speechObjectUrlRef.current)
+      speechObjectUrlRef.current = null
+    }
+  }
+
+  function stopSpeech() {
+    speechRequestRef.current += 1
+    clearSpeechAudio()
+    setSpeechStatus('ready')
+    setVoiceEngineStatus('LOCAL NEURAL VOICE · BRITISH ENGLISH')
+    setVoiceState('idle')
+  }
+
+  async function speak(message: string) {
+    const requestId = ++speechRequestRef.current
+    clearSpeechAudio()
+    setSpeechStatus('loading')
+    setVoiceState('processing')
+    setVoiceEngineStatus('LOADING KOKORO · FIRST USE DOWNLOADS MODEL')
+
+    try {
+      const tts = await loadVoiceModel()
+      if (requestId !== speechRequestRef.current) return
+
+      const output = await tts.generate(message, { voice: 'bm_george', speed: 0.95 })
+      if (requestId !== speechRequestRef.current) return
+
+      const objectUrl = URL.createObjectURL(output.toBlob())
+      const audio = new Audio(objectUrl)
+      speechObjectUrlRef.current = objectUrl
+      speechAudioRef.current = audio
+      audio.onplay = () => {
+        if (requestId !== speechRequestRef.current) return
+        setSpeechStatus('playing')
+        setVoiceState('speaking')
+        setVoiceEngineStatus('KOKORO · BM GEORGE · RUNNING LOCALLY')
+      }
+      audio.onended = () => {
+        if (requestId !== speechRequestRef.current) return
+        clearSpeechAudio()
+        setSpeechStatus('ready')
+        setVoiceState('idle')
+        setVoiceEngineStatus('LOCAL NEURAL VOICE · BRITISH ENGLISH')
+      }
+      audio.onerror = () => {
+        if (requestId !== speechRequestRef.current) return
+        clearSpeechAudio()
+        setSpeechStatus('ready')
+        setVoiceState('idle')
+        setVoiceEngineStatus('LOCAL VOICE PLAYBACK ERROR')
+        showNotice('The generated voice audio could not be played. Try again or check your browser audio settings.')
+      }
+      await audio.play()
+    } catch (error) {
+      if (requestId !== speechRequestRef.current) return
+      clearSpeechAudio()
+      setSpeechStatus('ready')
+      setVoiceState('idle')
+      setVoiceEngineStatus('LOCAL VOICE ERROR')
+      const detail = error instanceof Error ? error.message : 'Unknown model or playback error.'
+      showNotice(`Aarvis local voice failed: ${detail}`)
+    }
   }
 
   function runBriefing(kind: 'morning' | 'evening') {
@@ -485,16 +571,28 @@ function App() {
               <div className="assistant-status"><span className="status-dot" /> AARVIS VOICE INTERFACE</div>
               <h2>{voiceState === 'listening' ? 'I’m listening.' : voiceState === 'speaking' ? 'At your service.' : voiceState === 'processing' ? 'On it, Master.' : 'At your command.'}</h2>
               <p>{transcript ? `“${transcript}”` : 'Tap the core to add a task, ask about your list, or request a code fix.'}</p>
-              <button
-                className={`voice-button${voiceState === 'listening' ? ' is-listening' : ''}`}
-                type="button"
-                onClick={voiceState === 'listening' ? stopVoice : startVoice}
-                aria-label={voiceState === 'listening' ? 'Stop listening' : 'Start voice command'}
-              >
-                <span className="voice-button-icon">{voiceState === 'listening' ? '■' : '◖'}</span>
-                {voiceState === 'listening' ? 'Stop listening' : 'Tap to talk'}
-              </button>
-              <div className="wake-word-note">WAKE WORD NOT ACTIVE · TAP TO TALK</div>
+              <div className="voice-actions">
+                <button
+                  className={`voice-button${voiceState === 'listening' ? ' is-listening' : ''}`}
+                  type="button"
+                  onClick={voiceState === 'listening' ? stopVoice : startVoice}
+                  aria-label={voiceState === 'listening' ? 'Stop listening' : 'Start voice command'}
+                >
+                  <span className="voice-button-icon">{voiceState === 'listening' ? '■' : '◖'}</span>
+                  {voiceState === 'listening' ? 'Stop listening' : 'Tap to talk'}
+                </button>
+                <button
+                  className="voice-test-button"
+                  type="button"
+                  onClick={speechStatus === 'ready'
+                    ? () => void speak('Good evening, Master. I am Aarvis, your personal assistant. How may I help you?')
+                    : stopSpeech}
+                  aria-label={speechStatus === 'ready' ? 'Hear Aarvis voice sample' : 'Stop Aarvis voice'}
+                >
+                  {speechStatus === 'ready' ? 'Hear voice' : speechStatus === 'loading' ? 'Cancel voice' : 'Stop voice'}
+                </button>
+              </div>
+              <div className="wake-word-note">{voiceEngineStatus}</div>
             </div>
             <button
               className={`core-art${voiceState === 'listening' ? ' core-listening' : ''}`}

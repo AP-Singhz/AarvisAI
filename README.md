@@ -23,7 +23,7 @@ Open the local URL printed by Vite. For an iPhone home-screen install, the app w
 - Add, complete, and remove tasks.
 - Tasks are saved in the current browser's local storage.
 - Tap-to-talk voice commands in browsers that provide Web Speech recognition; Aarvis can add a local task or read the task list aloud.
-- Animated listening state and spoken responses.
+- Animated listening and speaking states, with a local Kokoro neural voice using its British English `bm_george` voice.
 - Voice coding requests can be forwarded to GitHub Copilot CLI in a separate Git worktree.
 - Google Calendar, Gmail, Google Home/Nest, and Spotify still need service authorization. The local Ollama chat endpoint is implemented but needs Ollama and a downloaded model.
 - On-demand morning and evening spoken briefings; until Google connections exist, these only use Aarvis's local task list and clearly say what data is unavailable.
@@ -32,6 +32,8 @@ Open the local URL printed by Vite. For an iPhone home-screen install, the app w
 For local AI, install [Ollama](https://ollama.com/download) and run `ollama pull qwen3:4b`. Qwen3-4B is available under Apache 2.0 and is a practical starting point for a PC with 32 GB RAM and an RTX 3060 Ti. Its current Ollama model layer is about 2.5 GB, compared with about 5.2 GB for Qwen3-8B; inference also needs additional working memory. The default is configurable with `AARVIS_OLLAMA_MODEL`; for example, in PowerShell set `$env:AARVIS_OLLAMA_MODEL = "another-local-model"` before `npm run aarvis:cli`. Use a different local model without changing the app features. Model releases can still become outdated, so this replaceable provider setup avoids depending on a model that can never be deprecated.
 
 For voice AI and coding, start Ollama, then install and sign in to [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli). Run `npm run aarvis:cli` in one terminal and paste its printed session token into Connections. Use a second terminal for `npm run dev`. General voice questions are sent to the local Ollama model. A spoken feature/fix request launches Copilot Autopilot in an interactive session on a temporary Git worktree. First-run trust and Copilot tool approvals remain enabled and appear in the CLI terminal. When Copilot has finished, type `/exit` in its terminal session to close the task. Review the worktree and run checks yourself; Aarvis never commits, merges, or deploys these changes automatically.
+
+Speech responses use the open-source [Kokoro-82M model](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX), with Apache-2.0 licensed model weights. The first spoken response downloads and caches the quantized model in the browser; subsequent speech is generated locally on your device. Your spoken response text is not sent to a speech service. Use **Hear voice** in the voice panel to try the selected British English voice.
 
 The app does not currently schedule Google Calendar events, create reliable background alarms, send notifications, listen for a wake word, or control Google Home. iPhone web apps cannot run an always-on background wake-word listener. Those capabilities need supported iPhone integrations and explicit service authorization; browser timers are not a safe replacement for iPhone alarms.
 

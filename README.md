@@ -47,7 +47,7 @@ The Siri endpoint answers calendar and email questions, controls Spotify, schedu
 
 ## Spotify
 
-Create an app at developer.spotify.com with redirect URI `http://127.0.0.1:4179/auth/spotify/callback`, put its Client ID in `SPOTIFY_CLIENT_ID` in `.env`, and click **Connect** under Connections. Playback control needs Spotify Premium and only happens when you ask ("play ...", "pause", "next"). Music only plays on this PC: if the Spotify desktop app is not running, Aarvis opens it and waits for it to appear as a device before playing. Set `SPOTIFY_DEVICE` in `.env` to use a different device by name.
+Create an app at developer.spotify.com with redirect URI `http://127.0.0.1:4179/auth/spotify/callback`, put its Client ID in `SPOTIFY_CLIENT_ID` in `.env`, and click **Connect** under Connections. Playback control needs Spotify Premium and only happens when you ask ("play ...", "pause", "next"). Music only plays on this PC in Chrome: if the Spotify web player is not open, Aarvis opens `open.spotify.com` in Chrome (you must be signed in there) and waits for it to appear as a device before playing. Set `SPOTIFY_DEVICE` in `.env` to use a different device by name.
 
 The app does not create reliable background alarms or send notifications; browser timers are not a safe replacement for iPhone alarms.
 

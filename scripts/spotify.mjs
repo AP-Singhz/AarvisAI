@@ -114,29 +114,28 @@ export function createSpotify({ projectRoot, port }) {
 
   function launchSpotify() {
     if (process.platform !== 'win32') return
-    spawn('cmd.exe', ['/c', 'start', '', 'spotify:'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+    // Opens the Spotify web player in Chrome; it registers as a "Web Player" device once loaded.
+    spawn('cmd.exe', ['/c', 'start', '', 'chrome', 'https://open.spotify.com'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
   }
 
   async function findDevice() {
     const list = (await devices()).filter((d) => !d.is_restricted)
-    const wanted = (process.env.SPOTIFY_DEVICE ?? '').trim().toLowerCase()
-    const named = wanted ? list.find((d) => d.name.toLowerCase().includes(wanted)) : undefined
-    // Only this PC is used by default, never a shared speaker or another device.
-    const mine = list.filter((d) => d.type === 'Computer')
-    return { device: named ?? mine.find((d) => d.is_active) ?? mine[0], list }
+    const wanted = (process.env.SPOTIFY_DEVICE ?? 'web player').trim().toLowerCase()
+    // Only the Chrome web player on this PC is used by default, never a speaker or another app.
+    return { device: list.find((d) => d.name.toLowerCase().includes(wanted)), list }
   }
 
   async function pickDevice() {
     let { device, list } = await findDevice()
     if (device) return device
     launchSpotify()
-    for (let attempt = 0; attempt < 14 && !device; attempt += 1) {
+    for (let attempt = 0; attempt < 15 && !device; attempt += 1) {
       await sleep(2000)
       ;({ device, list } = await findDevice())
     }
     if (!device) {
       const seen = list.length ? ` I can only see ${list.map((d) => d.name).join(' and ')}.` : ''
-      throw new Error(`I opened Spotify but it is not showing up as a device yet.${seen} Sign in to the Spotify app on this PC and try again.`)
+      throw new Error(`I opened Spotify in Chrome but it is not ready yet.${seen} Make sure you are signed in at open.spotify.com in Chrome, then try again.`)
     }
     return device
   }

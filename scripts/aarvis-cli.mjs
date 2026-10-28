@@ -262,6 +262,17 @@ async function proposeDraft(prompt) {
   return { proposal, summary: `A draft to ${proposal.to} with subject ${proposal.subject}. It will be saved as a draft, not sent` }
 }
 
+// Turns every monitor off; any mouse or keyboard input wakes them. The short delay lets the click that triggered it finish.
+function monitorsOff() {
+  if (process.platform !== 'win32') throw new Error('Turning off monitors is only supported on Windows.')
+  const script = [
+    "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool PostMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);'",
+    'Start-Sleep -Seconds 2',
+    '[W.U]::PostMessage([IntPtr]0xFFFF, 0x0112, [IntPtr]0xF170, [IntPtr]2) | Out-Null',
+  ].join('; ')
+  spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+}
+
 let siriPending = null
 
 async function siriAnswer(text) {
@@ -282,6 +293,10 @@ async function siriAnswer(text) {
       return 'Cancelled, Master. Nothing was saved.'
     }
     siriPending = null
+  }
+  if (/^(?:good ?night|go to sleep|turn off (?:the |my )?(?:monitors?|screens?|displays?)|(?:monitors?|screens?|displays?) off)\b/i.test(t)) {
+    monitorsOff()
+    return 'Goodnight, Master. Turning the screens off. Move the mouse to wake them.'
   }
   const wantsEvent = /^(?:please\s+)?(?:schedule|book|add|create|set up|put|remind me)\b/i.test(t) && !/\b(email|mail|draft)\b/i.test(t)
   const wantsDraft = /^(?:please\s+)?(?:draft|write|compose)\b.*\b(email|mail)\b|^(?:please\s+)?(?:email|send an email to)\b/i.test(t)
@@ -534,6 +549,15 @@ async function handleRequestInner(request, response) {
       active: runningTasks.size > 0,
       ai: { provider: 'ollama', model: ollamaModel, ready: modelReady },
     }, origin)
+    return
+  }
+  if (request.method === 'POST' && request.url === '/api/system/sleep') {
+    try {
+      monitorsOff()
+      sendJson(response, 200, { message: 'Screens turning off. Move the mouse or press a key to wake them.' }, origin)
+    } catch (error) {
+      sendJson(response, 400, { error: error instanceof Error ? error.message : 'Could not turn off the monitors.' }, origin)
+    }
     return
   }
   if (request.url?.startsWith('/api/spotify/')) {

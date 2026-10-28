@@ -61,6 +61,10 @@ The app does not create reliable background alarms or send notifications; browse
 
 Scopes are Calendar events, Gmail read-only, and Gmail compose. Calendar events and email drafts are read back and only saved after you say or click **Confirm**. Aarvis saves drafts and never sends email. Briefings include today's and tomorrow's events and your latest unread email.
 
+## Sleep
+
+The **Sleep** button (or saying "goodnight" / "turn off the screens", including through Siri) turns every monitor off. Move the mouse or press a key to wake them. This does not put the PC to sleep, so Aarvis and the Siri shortcut keep working.
+
 ## Next steps
 
 1. Expand the supervised Copilot CLI integration with task history and local test/build validation.

@@ -584,6 +584,18 @@ function App() {
     }
   }
 
+  async function sleepMonitors() {
+    try {
+      const result = await bridge<{ message: string }>('/api/system/sleep', {})
+      showNotice(result.message)
+      void speak('Goodnight, Master.')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not turn off the monitors.'
+      showNotice(message)
+      void speak(message)
+    }
+  }
+
   async function connectSpotify() {
     try {
       const { url } = await bridge<{ url: string }>('/api/spotify/start', {})
@@ -711,6 +723,11 @@ function App() {
       const response = `I've added ${title} to your task list.`
       showNotice(response)
       speak(response)
+      return
+    }
+
+    if (/\b(good ?night|go to sleep|turn off (the |my )?(monitors?|screens?|displays?)|(monitors?|screens?|displays?) off)\b/i.test(command)) {
+      void sleepMonitors()
       return
     }
 
@@ -1058,9 +1075,14 @@ function App() {
               <h1>{greeting}, <span>Master.</span></h1>
               <p className="welcome-subtitle">Your personal command center is ready when you are.</p>
             </div>
-            <button className="primary-button" onClick={() => taskInput.current?.focus()}>
-              <span className="button-plus">+</span> Add a task
-            </button>
+            <div className="welcome-actions">
+              <button className="secondary-button" type="button" onClick={() => void sleepMonitors()} title="Turn the monitors off. Move the mouse to wake them.">
+                <span aria-hidden="true">☾</span> Sleep
+              </button>
+              <button className="primary-button" onClick={() => taskInput.current?.focus()}>
+                <span className="button-plus">+</span> Add a task
+              </button>
+            </div>
           </section>
 
           <section className={`jarvis voice-${voiceState}`} aria-label="Aarvis voice interface">

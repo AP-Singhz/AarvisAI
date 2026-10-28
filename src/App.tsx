@@ -40,6 +40,7 @@ declare const __AARVIS_TOKEN__: string
 const STORAGE_KEY = 'aarvis.tasks.v1'
 const VOICE_MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX'
 let voiceModelPromise: Promise<KokoroModel> | null = null
+let voiceModelReady = false
 
 function loadVoiceModel() {
   if (!voiceModelPromise) {
@@ -49,6 +50,11 @@ function loadVoiceModel() {
         device,
       }))
     voiceModelPromise = (('gpu' in navigator) ? load('webgpu').catch(() => load('wasm')) : load('wasm'))
+      .then(async (model) => {
+        await model.generate('Ready.', { voice: 'bm_george' })
+        voiceModelReady = true
+        return model
+      })
       .catch((error: unknown) => {
         voiceModelPromise = null
         throw error
@@ -314,15 +320,33 @@ function App() {
 
   function stopSpeech() {
     speechRequestRef.current += 1
+    window.speechSynthesis?.cancel()
     clearSpeechAudio()
     setSpeechStatus('ready')
     setVoiceEngineStatus('LOCAL NEURAL VOICE · BRITISH ENGLISH')
     setVoiceState('idle')
   }
 
+  useEffect(() => {
+    void loadVoiceModel().catch(() => undefined)
+  }, [])
+
   async function speak(message: string) {
     const requestId = ++speechRequestRef.current
     clearSpeechAudio()
+    if (!voiceModelReady && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+      const utterance = new SpeechSynthesisUtterance(message)
+      const voices = window.speechSynthesis.getVoices()
+      utterance.voice = voices.find((v) => /en-GB/i.test(v.lang) && /male|george|ryan|daniel/i.test(v.name))
+        ?? voices.find((v) => /en-GB/i.test(v.lang)) ?? null
+      utterance.lang = 'en-GB'
+      utterance.rate = 1.05
+      utterance.onstart = () => setVoiceState('speaking')
+      utterance.onend = () => { if (requestId === speechRequestRef.current) setVoiceState('idle') }
+      window.speechSynthesis.speak(utterance)
+      return
+    }
     setSpeechStatus('loading')
     setVoiceState('processing')
     setVoiceEngineStatus('LOADING KOKORO · FIRST USE DOWNLOADS MODEL')

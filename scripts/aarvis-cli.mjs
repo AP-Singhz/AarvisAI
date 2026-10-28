@@ -15,7 +15,7 @@ const spotify = createSpotify({ projectRoot, port })
 const siriKey = process.env.AARVIS_SIRI_KEY ?? ''
 const proposals = new Map()
 const ollamaUrl = new URL(process.env.AARVIS_OLLAMA_URL ?? 'http://127.0.0.1:11434')
-const ollamaModel = process.env.AARVIS_OLLAMA_MODEL ?? 'qwen3:4b'
+const ollamaModel = process.env.AARVIS_OLLAMA_MODEL ?? 'qwen3:4b-instruct-2507-q4_K_M'
 const token = process.env.AARVIS_CLI_TOKEN || randomBytes(32).toString('hex')
 const allowedOrigin = /^(http:\/\/(localhost|127\.0\.0\.1):\d+|https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net)$/
 const runningTasks = new Set()
@@ -130,6 +130,7 @@ async function handleAssistantChat(prompt) {
         model: ollamaModel,
         stream: false,
         think: false,
+        keep_alive: '60m',
         messages: [
           {
             role: 'system',
@@ -210,6 +211,7 @@ async function ollamaJson(system, prompt) {
       model: ollamaModel,
       stream: false,
       think: false,
+      keep_alive: '60m',
       format: 'json',
       messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
       options: { temperature: 0 },
@@ -230,7 +232,7 @@ const localStamp = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-
 async function proposeEvent(prompt) {
   const now = new Date()
   const parsed = await ollamaJson(
-    `Extract a calendar event from the request. Current local date and time: ${localStamp(now)} (${now.toLocaleDateString('en-US', { weekday: 'long' })}). Reply with JSON only: {"title": string, "start": "YYYY-MM-DDTHH:mm", "durationMinutes": number}. The title must be a short noun phrase such as "Dentist appointment" or "Lunch with Sam", never including the date, the time, or words like schedule, book, or add. Resolve relative dates like tomorrow or next Friday. Default duration is 60. If the request lacks a clear date or time, reply {"error": "reason"}.`,
+    `Extract a calendar event from the request. Current local date and time: ${localStamp(now)} (${now.toLocaleDateString('en-US', { weekday: 'long' })}). Reply with JSON only: {"title": string, "start": "YYYY-MM-DDTHH:mm", "durationMinutes": number}. The title must be a short noun phrase such as "Dentist appointment" or "Team meeting", never including the date, the time, or words like schedule, book, or add. Resolve relative dates like tomorrow or next Friday. Default duration is 60. If the request lacks a clear date or time, reply {"error": "reason"}.`,
     prompt,
   )
   if (parsed.error) throw new Error(String(parsed.error))

@@ -329,6 +329,14 @@ function handleGoogleCallback(request, response) {
 }
 
 function handleRequest(request, response) {
+  handleRequestInner(request, response).catch((error) => {
+    if (!response.headersSent) {
+      sendJson(response, 500, { error: error instanceof Error ? error.message : 'Unexpected error.' })
+    }
+  })
+}
+
+async function handleRequestInner(request, response) {
   if (request.method === 'GET' && request.url?.startsWith('/auth/google/callback')) {
     handleGoogleCallback(request, response)
     return
@@ -351,10 +359,14 @@ function handleRequest(request, response) {
     return
   }
   if (request.method === 'GET' && request.url === '/api/health') {
+    const modelReady = await fetch(new URL('/api/tags', ollamaUrl), { signal: AbortSignal.timeout(3000) })
+      .then((result) => result.json())
+      .then((tags) => tags.models?.some((model) => model.name === ollamaModel || model.name === `${ollamaModel}:latest`) ?? false)
+      .catch(() => false)
     sendJson(response, 200, {
       ok: true,
       active: runningTasks.size > 0,
-      ai: { provider: 'ollama', model: ollamaModel },
+      ai: { provider: 'ollama', model: ollamaModel, ready: modelReady },
     }, origin)
     return
   }

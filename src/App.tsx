@@ -104,6 +104,7 @@ function App() {
   const [codeTaskId, setCodeTaskId] = useState('')
   const [codeTaskStatus, setCodeTaskStatus] = useState('')
   const [google, setGoogle] = useState({ configured: false, connected: false })
+  const [aiReady, setAiReady] = useState(false)
   const [proposal, setProposal] = useState<{ id: string; summary: string; kind: string } | null>(null)
   const proposalRef = useRef<{ id: string; summary: string; kind: string } | null>(null)
   const taskInput = useRef<HTMLInputElement>(null)
@@ -194,6 +195,12 @@ function App() {
       .then((response) => (response.ok ? response.json() : null))
       .then((status: { configured: boolean; connected: boolean } | null) => {
         if (!cancelled && status) setGoogle(status)
+      })
+      .catch(() => undefined)
+    fetch('/api/health', { headers: { Authorization: `Bearer ${cliToken}` } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((health: { ai?: { ready?: boolean } } | null) => {
+        if (!cancelled && health) setAiReady(Boolean(health.ai?.ready))
       })
       .catch(() => undefined)
     return () => {
@@ -804,7 +811,7 @@ function App() {
             </article>
             <article className="stat-card connection-stat">
               <div className="stat-heading"><span className="stat-icon blue">⌁</span><span>LOCAL AI</span></div>
-              <div className="connection-value"><span className="disconnected-dot" /> Ollama planned</div>
+              <div className="connection-value"><span className={aiReady ? 'status-dot' : 'disconnected-dot'} /> {aiReady ? 'Qwen3 4B ready' : 'Ollama not ready'}</div>
               <div className="stat-foot">Private, replaceable model runtime</div>
               <a href="#connections" className="stat-arrow" aria-label="View connections">↗</a>
             </article>
@@ -894,7 +901,7 @@ function App() {
                   <p className="eyebrow">MAKE IT YOURS</p>
                   <h2>Connections</h2>
                 </div>
-                <span className="connection-count">0 / 5</span>
+                <span className="connection-count">{(google.connected ? 2 : 0) + (aiReady ? 1 : 0)} / 5</span>
               </div>
               <p className="panel-description">Connect the services that make Aarvis useful in your everyday routine.</p>
               <div className="integration-row">
@@ -910,7 +917,7 @@ function App() {
               <div className="integration-row">
                 <div className="integration-icon local-ai-icon">✳</div>
                 <div className="integration-copy"><strong>Local AI · Ollama</strong><span>Qwen3 4B · switchable provider</span></div>
-                <span className="connect-label">COMING UP</span>
+                <span className="connect-label">{aiReady ? 'CONNECTED' : 'NOT READY'}</span>
               </div>
               <div className="integration-row">
                 <div className="integration-icon home-icon">⌂</div>

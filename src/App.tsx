@@ -65,8 +65,9 @@ function loadVoiceModel() {
 
 type WeekEvent = { id: string; title: string; start: string; end: string; allDay: boolean }
 
-// iOS cannot listen in the background and re-prompts on every start, so the wake word is skipped there.
-const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+const isIOSDevice = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+// The iOS home-screen app cannot keep microphone permission or listen in the background; a Safari tab can.
+const isHomeScreenApp = isIOSDevice && Boolean((navigator as Navigator & { standalone?: boolean }).standalone)
 
 const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
 const eventDate = (event: WeekEvent) => new Date(event.allDay ? `${event.start}T00:00:00` : event.start)
@@ -233,7 +234,7 @@ function App() {
 
   useEffect(() => {
     // Only listen in the background once access is already granted, so opening the app never triggers a prompt.
-    if (isIOS || !wakeOn || voiceState === 'listening' || (micState !== 'granted' && !micArmed)) return
+    if (isHomeScreenApp || !wakeOn || voiceState === 'listening' || (micState !== 'granted' && !micArmed)) return
     const speechWindow = window as SpeechRecognitionWindow
     const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition
     if (!Recognition) return
@@ -460,13 +461,14 @@ function App() {
   }
 
   useEffect(() => {
-    void loadVoiceModel().catch(() => undefined)
+    if (!isIOSDevice) void loadVoiceModel().catch(() => undefined)
   }, [])
 
   async function speak(message: string) {
     const requestId = ++speechRequestRef.current
     clearSpeechAudio()
-    if (!voiceModelReady && 'speechSynthesis' in window) {
+    // Kokoro is too heavy to download and run on a phone, so iOS uses the built-in voice.
+    if ((isIOSDevice || !voiceModelReady) && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel()
       const utterance = new SpeechSynthesisUtterance(message)
       const voices = window.speechSynthesis.getVoices()
@@ -1089,13 +1091,13 @@ function App() {
                     {voiceState === 'listening' ? 'Stop listening' : 'Tap to talk'}
                   </button>
                   <button
-                    className={`voice-test-button${wakeOn && !isIOS ? ' is-on' : ''}`}
+                    className={`voice-test-button${wakeOn && !isHomeScreenApp ? ' is-on' : ''}`}
                     type="button"
                     onClick={toggleWake}
-                    aria-pressed={wakeOn && !isIOS}
-                    disabled={isIOS}
+                    aria-pressed={wakeOn && !isHomeScreenApp}
+                    disabled={isHomeScreenApp}
                   >
-                    {isIOS ? 'Hey Aarvis: USE SIRI' : !wakeOn ? 'Hey Aarvis: OFF' : micState === 'granted' || micArmed ? 'Hey Aarvis: ON' : 'Hey Aarvis: TAP TO ENABLE'}
+                    {isHomeScreenApp ? 'Hey Aarvis: USE SIRI' : !wakeOn ? 'Hey Aarvis: OFF' : micState === 'granted' || micArmed ? 'Hey Aarvis: ON' : 'Hey Aarvis: TAP TO ENABLE'}
                   </button>
                   <button
                     className="voice-test-button"
@@ -1127,10 +1129,10 @@ function App() {
                   <li><i className={`jv-led${aiReady ? ' on' : ''}`} /> AI CORE <b>{aiReady ? 'ONLINE' : 'OFFLINE'}</b></li>
                   <li><i className={`jv-led${google.connected ? ' on' : ''}`} /> CALENDAR · MAIL <b>{google.connected ? 'LINKED' : 'NOT LINKED'}</b></li>
                   <li><i className={`jv-led${spotify.connected ? ' on' : ''}`} /> SPOTIFY <b>{spotify.connected ? 'LINKED' : 'NOT LINKED'}</b></li>
-                  <li><i className={`jv-led${wakeOn && !isIOS ? ' on' : ''}`} /> WAKE WORD <b>{isIOS ? 'USE SIRI' : wakeOn ? 'ARMED' : 'OFF'}</b></li>
+                  <li><i className={`jv-led${wakeOn && !isHomeScreenApp ? ' on' : ''}`} /> WAKE WORD <b>{isHomeScreenApp ? 'USE SIRI' : wakeOn ? 'ARMED' : 'OFF'}</b></li>
                   <li>
                     <i className={`jv-led${micState === 'granted' ? ' on' : ''}`} /> MICROPHONE
-                    {isIOS
+                    {isHomeScreenApp
                       ? <b>ON TAP</b>
                       : micState === 'granted'
                       ? <b>ENABLED</b>

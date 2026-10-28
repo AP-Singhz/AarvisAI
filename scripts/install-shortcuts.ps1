@@ -50,4 +50,3 @@ function New-Shortcut($name, $script, $description) {
 }
 
 New-Shortcut 'Aarvis AI' 'launch.vbs' 'Start Aarvis AI and open it in its own window'
-New-Shortcut 'Stop Aarvis AI' 'stop.vbs' 'Stop the Aarvis AI server'

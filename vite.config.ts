@@ -7,6 +7,7 @@ export default defineConfig({
     __AARVIS_TOKEN__: JSON.stringify(process.env.AARVIS_CLI_TOKEN ?? ''),
   },
   server: {
+    allowedHosts: ['.ts.net'],
     proxy: {
       '/api': 'http://127.0.0.1:4179',
     },

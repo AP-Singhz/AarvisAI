@@ -9,6 +9,8 @@ type Task = {
 }
 
 type VoiceState = 'idle' | 'listening' | 'processing' | 'speaking'
+type MobileView = 'talk' | 'tasks' | 'week' | 'more'
+type PcState = { sleeping: boolean; lowPower: boolean; busy: boolean }
 
 type RecognitionResultEvent = {
   results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }>
@@ -172,6 +174,11 @@ function formatDate(date: Date) {
 }
 
 function App() {
+  const [mobileView, setMobileView] = useState<MobileView>('talk')
+  const [compact, setCompact] = useState(() => isIOSDevice || window.matchMedia('(max-width: 760px)').matches)
+  const [pcState, setPcState] = useState<PcState | null>(null)
+  const [pcError, setPcError] = useState('')
+  const [powerPending, setPowerPending] = useState(false)
   const [tasks, setTasks] = useState<Task[]>([])
   const [taskTitle, setTaskTitle] = useState('')
   const [now, setNow] = useState(() => new Date())
@@ -255,6 +262,13 @@ function App() {
   })
   const sleepChangedAt = useRef(0)
   const wakeActive = !isHomeScreenApp && wakeOn && (micState === 'granted' || micArmed)
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)')
+    const update = () => setCompact(isIOSDevice || media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
 
   useEffect(() => {
     // On desktop, ask once so the wake word can run without a tap; the browser remembers the answer.
@@ -640,26 +654,53 @@ function App() {
     }
   }
 
+  async function changePcPower(action: 'standby' | 'wake' | 'power/restore') {
+    if (powerPending) return
+    setPowerPending(true)
+    try {
+      const result = await bridge<{ message: string }>(`/api/system/${action}`, {})
+      const state = await bridge<PcState>('/api/system/state')
+      setPcState(state)
+      setPcError('')
+      setSleepMode(!compact && state.sleeping)
+      showNotice(result.message)
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not change PC power settings.')
+    } finally {
+      setPowerPending(false)
+    }
+  }
+
   function changeSleepBrightness(value: number) {
     setSleepBrightness(value)
     try { localStorage.setItem('aarvis.sleep.brightness', String(value)) } catch { /* ignore */ }
   }
 
   useEffect(() => {
-    // Keeps the dimmed screen in sync when sleep or wake is triggered elsewhere, such as through Siri.
-    if (!cliToken) return
-    const timer = window.setInterval(() => {
-      if (Date.now() - sleepChangedAt.current < 6000) return
-      bridge<{ sleeping: boolean }>('/api/system/state').then(
-        (state) => setSleepMode(state.sleeping),
-        () => undefined,
-      )
-    }, 3000)
-    return () => window.clearInterval(timer)
-  }, [cliToken])
+    // Phone clients control the PC without inheriting its desktop sleep overlay.
+    if (!cliToken) { setPcState(null); return }
+    let cancelled = false
+    const refresh = async () => {
+      try {
+        const state = await bridge<PcState>('/api/system/state')
+        if (cancelled) return
+        setPcState(state)
+        setPcError('')
+        if (Date.now() - sleepChangedAt.current >= 6000) setSleepMode(!compact && state.sleeping)
+      } catch {
+        if (!cancelled) {
+          setPcState(null)
+          setPcError('Home PC unavailable. Check that Aarvis and Tailscale are running at home.')
+        }
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 5000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [cliToken, compact])
 
   useEffect(() => {
-    if (!sleepMode) return
+    if (!sleepMode || compact) return
     const onKey = (event: KeyboardEvent) => {
       // Arrow keys still adjust the brightness slider; any other key wakes.
       const onSlider = (event.target as HTMLElement | null)?.tagName === 'INPUT'
@@ -668,7 +709,7 @@ function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [sleepMode])
+  }, [sleepMode, compact])
 
   async function connectSpotify() {
     try {
@@ -800,13 +841,18 @@ function App() {
       return
     }
 
-    if (/\b(wake up|wake the (screens?|monitors?|displays?)|(screens?|monitors?|displays?) on|turn on (the |my )?(screens?|monitors?|displays?))\b/i.test(command)) {
-      void wakeUp()
+    if (/\b(wake the (screens?|monitors?|displays?)|(screens?|monitors?|displays?) on|turn on (the |my )?(screens?|monitors?|displays?))\b/i.test(command)) {
+      void changePcPower('wake')
+      return
+    }
+
+    if (/\bwake up\b/i.test(command)) {
+      void speak('I am here, Master. Your PC monitors have not been changed.')
       return
     }
 
     if (/\b(good ?night|go to sleep|turn off (the |my )?(monitors?|screens?|displays?)|(monitors?|screens?|displays?) off)\b/i.test(command)) {
-      void enterSleep()
+      void changePcPower('standby')
       return
     }
 
@@ -1098,7 +1144,15 @@ function App() {
         : 'Good evening'
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell mobile-view-${mobileView}${pcState?.lowPower ? ' low-power' : ''}`}>
+      <nav className="mobile-nav" aria-label="Phone navigation">
+        {(['talk', 'tasks', 'week', 'more'] as const).map((view) => (
+          <button key={view} type="button" aria-current={mobileView === view ? 'page' : undefined} onClick={() => {
+            setMobileView(view)
+            window.scrollTo({ top: 0 })
+          }}>{view === 'talk' ? 'Aarvis' : view === 'week' ? 'Calendar' : view === 'more' ? 'More' : 'Tasks'}</button>
+        ))}
+      </nav>
       <aside className="sidebar">
         <a className="brand" href="#" aria-label="Aarvis AI home">
           <span className="brand-mark">A</span>
@@ -1148,6 +1202,7 @@ function App() {
         </header>
 
         <div className="dashboard">
+          {notice && <p className="notice-message" role="status">{notice}</p>}
           <section className="welcome-row">
             <div>
               <p className="eyebrow">{formatDate(now).toUpperCase()}</p>
@@ -1155,13 +1210,32 @@ function App() {
               <p className="welcome-subtitle">Your personal command center is ready when you are.</p>
             </div>
             <div className="welcome-actions">
-              <button className="secondary-button" type="button" onClick={() => void enterSleep()} title="Dim this window and turn off your other displays until you press Wake.">
+              <button className="secondary-button desktop-sleep" type="button" onClick={() => void enterSleep()} title="Dim this window and turn off your other displays until you press Wake.">
                 <span aria-hidden="true">☾</span> Sleep
               </button>
-              <button className="primary-button" onClick={() => taskInput.current?.focus()}>
+              <button className="primary-button" onClick={() => {
+                setMobileView('tasks')
+                window.setTimeout(() => taskInput.current?.focus(), 0)
+              }}>
                 <span className="button-plus">+</span> Add a task
               </button>
             </div>
+          </section>
+
+          <section className="panel pc-controls" aria-label="Home PC controls">
+            <div>
+              <h2>Home PC</h2>
+              <p role="status">{pcError || (!cliToken ? 'Connect your local bridge under More / Connections.' : !pcState ? 'Connecting...' : pcState.lowPower ? (pcState.busy ? 'Low-power mode · performance boost active' : 'Low-power mode · available for requests') : 'Normal power mode')}</p>
+            </div>
+            <div className="pc-actions">
+              <button className="voice-button" type="button" disabled={powerPending || !pcState} onClick={() => void changePcPower('standby')}>{powerPending ? 'Applying...' : 'All monitors off + low power'}</button>
+              <details className="pc-options">
+                <summary>PC options</summary>
+                <button className="voice-test-button" type="button" disabled={powerPending || !pcState} onClick={() => void changePcPower('wake')}>Turn monitors on</button>
+                <button className="voice-test-button" type="button" disabled={powerPending || !pcState?.lowPower} onClick={() => void changePcPower('power/restore')}>Exit low power</button>
+              </details>
+            </div>
+            <p className="pc-hint">Opening or waking Aarvis never turns on your PC monitors.</p>
           </section>
 
           <section className={`jarvis voice-${voiceState}`} aria-label="Aarvis voice interface">
@@ -1218,6 +1292,8 @@ function App() {
                     <span className="voice-button-icon">{voiceState === 'listening' ? '■' : '◖'}</span>
                     {voiceState === 'listening' ? 'Stop listening' : 'Tap to talk'}
                   </button>
+                  <details className="voice-options">
+                    <summary>Voice options</summary>
                   <button
                     className={`voice-test-button${wakeOn && !isHomeScreenApp ? ' is-on' : ''}`}
                     type="button"
@@ -1237,6 +1313,7 @@ function App() {
                   >
                     {speechStatus === 'ready' ? 'Hear voice' : speechStatus === 'loading' ? 'Cancel voice' : 'Stop voice'}
                   </button>
+                  </details>
                 </div>
                 {proposal && (
                   <div className="proposal-card" role="alertdialog" aria-label="Confirm Google action">
@@ -1386,7 +1463,6 @@ function App() {
               </form>
 
               {storageError && <p className="storage-message" role="alert">{storageError}</p>}
-              {notice && <p className="notice-message" role="status">{notice}</p>}
 
               {tasks.length === 0 ? (
                 <div className="empty-state">
@@ -1476,7 +1552,7 @@ function App() {
           </footer>
         </div>
       </section>
-      {sleepMode && (
+      {sleepMode && !compact && (
         <SleepScreen now={now} brightness={sleepBrightness} onBrightness={changeSleepBrightness} onWake={() => void wakeUp()} />
       )}
     </main>

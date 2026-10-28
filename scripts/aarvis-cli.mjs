@@ -1,12 +1,14 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { createGoogle } from './google.mjs'
 import { createSpotify } from './spotify.mjs'
+import { createPowerController } from './power.mjs'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.env.AARVIS_CLI_PORT ?? 4179)
@@ -21,6 +23,23 @@ const allowedOrigin = /^(http:\/\/(localhost|127\.0\.0\.1):\d+|https:\/\/[a-z0-9
 const runningTasks = new Set()
 const tasks = new Map()
 const maxPromptLength = 4000
+const power = createPowerController({ projectRoot, onIdle: unloadIdleModel })
+const execFileAsync = promisify(execFile)
+
+async function unloadIdleModel() {
+  try {
+    const response = await fetch(new URL('/api/generate', ollamaUrl), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({ model: ollamaModel, keep_alive: 0 }),
+    })
+    if (!response.ok) throw new Error(`Ollama returned HTTP ${response.status}.`)
+    await response.arrayBuffer()
+  } catch (error) {
+    console.error('[Aarvis] Could not unload the idle AI model; Windows Power Saver is still active.', error)
+  }
+}
 
 if (
   ollamaUrl.protocol !== 'http:' ||
@@ -119,6 +138,10 @@ function spawnCopilot(worktreePath, prompt) {
 }
 
 async function handleAssistantChat(prompt) {
+  return power.withPerformance(() => assistantChat(prompt))
+}
+
+async function assistantChat(prompt) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 120_000)
   try {
@@ -130,7 +153,7 @@ async function handleAssistantChat(prompt) {
         model: ollamaModel,
         stream: false,
         think: false,
-        keep_alive: '60m',
+        keep_alive: power.state().lowPower ? 0 : '60m',
         messages: [
           {
             role: 'system',
@@ -184,7 +207,7 @@ async function handleCodeTask(taskId, prompt) {
     mkdirSync(path.dirname(worktreePath), { recursive: true })
     runGit(['worktree', 'add', '-b', branch, worktreePath, 'HEAD'])
     console.log(`[Aarvis] Created isolated branch ${branch}`)
-    await spawnCopilot(worktreePath, prompt)
+    await power.withPerformance(() => spawnCopilot(worktreePath, prompt))
     task.status = 'complete'
     task.message = 'Copilot finished. Review this isolated worktree before adopting changes.'
     console.log(`\n[Aarvis] Finished. Review changes in ${worktreePath}`)
@@ -203,6 +226,10 @@ async function handleCodeTask(taskId, prompt) {
 }
 
 async function ollamaJson(system, prompt) {
+  return power.withPerformance(() => generateOllamaJson(system, prompt))
+}
+
+async function generateOllamaJson(system, prompt) {
   const response = await fetch(new URL('/api/chat', ollamaUrl), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -211,7 +238,7 @@ async function ollamaJson(system, prompt) {
       model: ollamaModel,
       stream: false,
       think: false,
-      keep_alive: '60m',
+      keep_alive: power.state().lowPower ? 0 : '60m',
       format: 'json',
       messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
       options: { temperature: 0 },
@@ -267,22 +294,27 @@ async function proposeDraft(prompt) {
 const displayLayoutFile = path.join(projectRoot, '.aarvis', 'display-layout.json')
 let sleeping = false
 
-function runDisplays(action) {
+async function runDisplays(action) {
   if (process.platform !== 'win32') throw new Error('Sleep mode is only supported on Windows.')
-  spawn('powershell.exe', [
+  await execFileAsync('powershell.exe', [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(projectRoot, 'scripts', 'displays.ps1'),
     '-Action', action, '-Root', projectRoot,
-  ], { stdio: 'ignore', windowsHide: true }).unref()
+  ], { windowsHide: true, timeout: 30_000 })
 }
 
-function sleepScreens() {
-  runDisplays('sleep')
+async function sleepScreens() {
+  await runDisplays('sleep')
   sleeping = true
 }
 
-function wakeScreens() {
-  runDisplays('wake')
+async function wakeScreens() {
+  if (sleeping || existsSync(displayLayoutFile)) await runDisplays('wake')
+  await power.monitorsOn()
   sleeping = false
+}
+
+async function standbyScreens() {
+  return power.standby()
 }
 
 let siriPending = null
@@ -307,13 +339,14 @@ async function siriAnswer(text) {
     siriPending = null
   }
   if (/^(?:good ?night|go to sleep|turn off (?:the |my )?(?:monitors?|screens?|displays?)|(?:monitors?|screens?|displays?) off)\b/i.test(t)) {
-    sleepScreens()
-    return 'Goodnight, Master. Your other screens are off and Aarvis is dimmed. Say wake up when you want them back.'
+    await standbyScreens()
+    return 'All monitors are off, Master. Aarvis stays available in low-power mode. Say turn on monitors when you want the screens back.'
   }
-  if (/^(?:wake up|wake the (?:monitors?|screens?|displays?)|(?:monitors?|screens?|displays?) on|turn on (?:the |my )?(?:monitors?|screens?|displays?))\b/i.test(t)) {
-    wakeScreens()
+  if (/^(?:wake the (?:monitors?|screens?|displays?)|(?:monitors?|screens?|displays?) on|turn on (?:the |my )?(?:monitors?|screens?|displays?))\b/i.test(t)) {
+    await wakeScreens()
     return 'Welcome back, Master. Your screens are on.'
   }
+  if (/^wake up\b/i.test(t)) return 'I am here, Master. Your PC monitors have not been changed.'
   const wantsEvent = /^(?:please\s+)?(?:schedule|book|add|create|set up|put|remind me)\b/i.test(t) && !/\b(email|mail|draft)\b/i.test(t)
   const wantsDraft = /^(?:please\s+)?(?:draft|write|compose)\b.*\b(email|mail)\b|^(?:please\s+)?(?:email|send an email to)\b/i.test(t)
   if ((wantsEvent || wantsDraft) && !google.status().connected) return 'Google is not connected, Master.'
@@ -570,12 +603,18 @@ async function handleRequestInner(request, response) {
   if (request.url?.startsWith('/api/system/')) {
     try {
       if (request.method === 'GET' && request.url === '/api/system/state') {
-        sendJson(response, 200, { sleeping: sleeping || existsSync(displayLayoutFile) }, origin)
+        sendJson(response, 200, { sleeping: sleeping || existsSync(displayLayoutFile), ...power.state() }, origin)
+      } else if (request.method === 'POST' && request.url === '/api/system/standby') {
+        const state = await standbyScreens()
+        sendJson(response, 200, { ...state, message: 'All monitors off. Aarvis stays available in low-power mode.' }, origin)
+      } else if (request.method === 'POST' && request.url === '/api/system/power/restore') {
+        const state = await power.restore()
+        sendJson(response, 200, { ...state, message: 'Your previous Windows power plan is restored. Monitors were not changed.' }, origin)
       } else if (request.method === 'POST' && request.url === '/api/system/sleep') {
-        sleepScreens()
+        await sleepScreens()
         sendJson(response, 200, { sleeping: true, message: 'Sleep mode on. Your other screens are off.' }, origin)
       } else if (request.method === 'POST' && request.url === '/api/system/wake') {
-        wakeScreens()
+        await wakeScreens()
         sendJson(response, 200, { sleeping: false, message: 'Welcome back. Your screens are on.' }, origin)
       } else {
         sendJson(response, 404, { error: 'Not found.' }, origin)
@@ -683,6 +722,7 @@ server.on('error', (error) => {
   console.error(`[Aarvis] Could not start the local CLI server: ${error.message}`)
   process.exitCode = 1
 })
+await power.initialize()
 server.listen(port, '127.0.0.1', () => {
   console.log(`Aarvis coding CLI listening on http://127.0.0.1:${port}`)
   console.log(`Session token (paste into the dashboard): ${token}`)

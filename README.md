@@ -45,6 +45,24 @@ Aarvis runs on your PC; the phone reaches it over [Tailscale](https://tailscale.
 
 The Siri endpoint answers calendar and email questions, controls Spotify, schedules events and drafts emails with a spoken yes/no confirmation, and falls back to the local AI. Say "Hey Siri, open Aarvis" to open the home-screen app. Avoid the word "Jarvis" in shortcut names: Siri answers it with a built-in joke before looking at shortcuts. Browser wake-word listening ("Hey Aarvis") only works while the page is open; iOS does not allow background listening in a web app.
 
+On small screens, navigation is simplified to **Aarvis**, **Tasks**, **Calendar**, and **More**. Connections and briefings live under More; voice settings are expandable. Tasks are still stored per browser, not synchronized with the PC.
+
+Opening the phone app, returning to it, saying "Hey Aarvis", or saying "wake up" does **not** turn on the PC or its monitors. There is no Wake-on-LAN. The PC must already be running with Aarvis and Tailscale available; otherwise the phone shows that it cannot reach it.
+
+### Monitors off and low power
+
+Use **All monitors off + low power** under Home PC (or say "turn off monitors" / "goodnight", including through Siri):
+
+- Windows receives a monitor power-off command for **all attached monitors**, regardless of their number or arrangement. No monitor names are hard-coded, no displays are disconnected, and this action does not change or restore the display layout.
+- Aarvis saves the home PC's current Windows power plan and selects Power Saver. A keep-awake helper prevents automatic system sleep while this mode is active; it does not prevent manual sleep, shutdown, Windows updates, or laptop lid actions.
+- AI inference and coding temporarily use the saved normal plan (Balanced if the saved plan was already Power Saver). Concurrent requests keep the boost until the last finishes, then return to Power Saver. Idle Ollama models are unloaded to release model resources; the next request may take longer. If Ollama cannot be reached to unload a model, Aarvis logs the error; Power Saver remains active.
+- **PC options → Turn monitors on** (or the explicit spoken command "turn on monitors") is the remote control for turning the screens back on. **Exit low power** restores the saved plan without turning screens on.
+- Opening or refreshing any client only reads status. A server restart resumes a previously selected low-power mode, but does not send any monitor-on/off commands.
+
+These controls run on the Windows PC hosting the Aarvis server, not on the iPhone. Physical mouse/keyboard input, Windows, or other programs can still wake monitors; Aarvis does not continually force them off. Power Saver must be available on the host; failures appear in the app rather than being reported as success. Lower power consumption depends on hardware and workload, not a guaranteed wattage.
+
+To update the home installation after changes made on another laptop: commit/push the changes, pull them on the home PC, run `npm ci`, then restart the existing Aarvis server using your usual shortcut or `npm start`. Do not copy `.env` or `.aarvis` from the development laptop; keep the home PC's credentials and local state. No display/power command needs to run on the development laptop.
+
 ## Spotify
 
 Create an app at developer.spotify.com with redirect URI `http://127.0.0.1:4179/auth/spotify/callback`, put its Client ID in `SPOTIFY_CLIENT_ID` in `.env`, and click **Connect** under Connections. Playback control needs Spotify Premium and only happens when you ask ("play ...", "pause", "next"). Speech recognition often mangles Punjabi and Indian names ("Karan Aujla" can come out as "Karen Angels"). Aarvis matches the heard artist to a built-in list by sound before searching. To teach it more, create `.aarvis/artists.json` (git-ignored) such as `{ "artists": ["Some Artist"], "aliases": { "what it heard": "Correct Name" } }`.
@@ -67,7 +85,7 @@ Run `powershell -ExecutionPolicy Bypass -File scripts\install-shortcuts.ps1` onc
 
 ## Sleep
 
-The **Sleep** button (or saying "goodnight" / "go to sleep", including through Siri) dims the Aarvis window on a black screen with an adjustable brightness slider and turns off your other displays. It keeps the display the Aarvis window is currently on, so it works wherever you place it; `scripts/displays.ps1` finds that display, switches the rest off, and remembers the layout in `.aarvis/display-layout.json`. Press any key, click **Wake**, or say "Hey Aarvis, wake up" (or "wake up" to Siri) and the original layout is restored. This does not put the PC to sleep, so Aarvis and the Siri shortcut keep working.
+The legacy desktop-only **Sleep** button dims the Aarvis window on a black screen with an adjustable brightness slider and turns off your other displays. It keeps the display the Aarvis window is currently on; `scripts/displays.ps1` finds that display, switches the rest off, and remembers the layout in `.aarvis/display-layout.json`. Press any key on that desktop or click its **Wake** control to restore the layout. Phone clients do not inherit this overlay or its keyboard wake behavior. This does not put the PC to sleep. For all screens off without display-layout changes, use **All monitors off + low power** instead. Generic spoken "wake up" now only wakes the assistant; explicitly say "turn on monitors" to change displays.
 
 ## Next steps
 

@@ -505,3 +505,43 @@ body { background: #040b12; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.mobile-nav { display: none; }
+.pc-controls { margin-bottom: 16px; }
+.pc-controls h2 { margin-bottom: 6px; font-size: 16px; }
+.pc-controls p { margin-bottom: 12px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.pc-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.pc-options summary, .voice-options summary { padding: 10px 0; color: var(--cyan); font-size: 12px; cursor: pointer; }
+.pc-options button, .voice-options button { margin: 4px; }
+.pc-controls .pc-hint { margin: 12px 0 0; font-size: 11px; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.low-power *, .low-power *::before, .low-power *::after { animation: none !important; }
+
+@media (max-width: 760px) {
+  .sidebar, .topbar, .stat-grid, .footer, .jv-side, .jv-scan, .hud-wave, .desktop-sleep { display: none; }
+  .dashboard { padding: 22px 16px calc(88px + env(safe-area-inset-bottom)); }
+  .welcome-row { display: block; }
+  .welcome-row h1 { font-size: 25px; }
+  .welcome-subtitle, .welcome-row .eyebrow, .welcome-actions { display: none; }
+  .mobile-nav { position: fixed; z-index: 100; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #09141f; border-top: 1px solid var(--border); }
+  .mobile-nav button { min-height: 44px; border: 0; border-radius: 8px; color: var(--muted); background: transparent; font-size: 13px; }
+  .mobile-nav button[aria-current] { color: var(--cyan); background: rgba(102,228,220,.1); }
+  .jarvis { min-height: 0; padding: 48px 16px 24px; }
+  .jv-core { width: 160px; }
+  .jarvis .hero-copy { max-width: 100%; }
+  .jarvis .voice-actions { justify-content: center; max-width: none; }
+  .jv-copy p { font-size: 13px; }
+  .jv-subtitle { display: none; }
+  .voice-button, .voice-test-button, .task-form button, .connect-button { min-height: 44px; font-size: 12px; }
+  .task-form input, .cli-setup input { font-size: 16px; }
+  .content-grid { margin-top: 0; }
+  .pc-actions { display: grid; }
+  .pc-options button { display: block; margin: 8px 0; }
+  .pc-controls { border-radius: 10px; }
+  .voice-options { text-align: left; }
+  .mobile-view-talk .routine-grid, .mobile-view-talk .week-panel, .mobile-view-talk .content-grid,
+  .mobile-view-tasks .jarvis, .mobile-view-tasks .pc-controls, .mobile-view-tasks .routine-grid, .mobile-view-tasks .week-panel, .mobile-view-tasks .integrations-panel,
+  .mobile-view-week .jarvis, .mobile-view-week .pc-controls, .mobile-view-week .routine-grid, .mobile-view-week .content-grid,
+  .mobile-view-more .jarvis, .mobile-view-more .pc-controls, .mobile-view-more .week-panel, .mobile-view-more .task-panel { display: none; }
+  .app-shell *, .app-shell *::before, .app-shell *::after { animation: none !important; }
+}

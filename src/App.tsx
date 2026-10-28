@@ -176,7 +176,7 @@ function App() {
   const speechObjectUrlRef = useRef<string | null>(null)
   const speechRequestRef = useRef(0)
   const [wakeOn, setWakeOn] = useState(() => {
-    try { return localStorage.getItem('aarvis.wake.v1') === '1' } catch { return false }
+    try { return localStorage.getItem('aarvis.wake.v1') !== '0' } catch { return true }
   })
   const commandHandlerRef = useRef<(text: string) => void>(() => undefined)
   const busyRef = useRef(false)
@@ -297,6 +297,10 @@ function App() {
   }, [wakeOn, voiceState === 'listening', micState, micArmed])
 
   function toggleWake() {
+    if (wakeOn && micState !== 'granted' && !micArmed) {
+      void enableMicrophone()
+      return
+    }
     const next = !wakeOn
     setWakeOn(next)
     if (next) setMicArmed(true)
@@ -1078,7 +1082,7 @@ function App() {
                     onClick={toggleWake}
                     aria-pressed={wakeOn}
                   >
-                    {wakeOn ? 'Hey Aarvis: ON' : 'Hey Aarvis: OFF'}
+                    {!wakeOn ? 'Hey Aarvis: OFF' : micState === 'granted' || micArmed ? 'Hey Aarvis: ON' : 'Hey Aarvis: TAP TO ENABLE'}
                   </button>
                   <button
                     className="voice-test-button"

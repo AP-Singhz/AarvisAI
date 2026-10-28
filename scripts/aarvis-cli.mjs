@@ -260,8 +260,35 @@ async function proposeDraft(prompt) {
   return { proposal, summary: `A draft to ${proposal.to} with subject ${proposal.subject}. It will be saved as a draft, not sent` }
 }
 
+let siriPending = null
+
 async function siriAnswer(text) {
   const t = text.trim()
+  if (siriPending && siriPending.expires > Date.now()) {
+    if (/^(yes|yeah|yep|confirm|confirmed|go ahead|do it|save it|add it|correct|that'?s right)\b/i.test(t)) {
+      const pending = siriPending
+      siriPending = null
+      if (pending.kind === 'draft') {
+        await google.createDraft(pending)
+        return 'Done, Master. The draft is saved in Gmail. I have not sent it.'
+      }
+      await google.createEvent(pending)
+      return `Done, Master. ${pending.title} is on your calendar.`
+    }
+    if (/^(no|nope|cancel|stop|never ?mind|don'?t)\b/i.test(t)) {
+      siriPending = null
+      return 'Cancelled, Master. Nothing was saved.'
+    }
+    siriPending = null
+  }
+  const wantsEvent = /^(?:please\s+)?(?:schedule|book|add|create|set up|put|remind me)\b/i.test(t) && !/\b(email|mail|draft)\b/i.test(t)
+  const wantsDraft = /^(?:please\s+)?(?:draft|write|compose)\b.*\b(email|mail)\b|^(?:please\s+)?(?:email|send an email to)\b/i.test(t)
+  if ((wantsEvent || wantsDraft) && !google.status().connected) return 'Google is not connected, Master.'
+  if (wantsEvent || wantsDraft) {
+    const result = wantsDraft ? await proposeDraft(t) : await proposeEvent(t)
+    siriPending = { ...result.proposal, expires: Date.now() + 5 * 60_000 }
+    return `Shall I ${wantsDraft ? 'save' : 'add'} ${result.summary}? Say Ask Aarvis, then yes or no.`
+  }
   const play = /^(?:please\s+)?(?:play|put on)\s+(.+)$/i.exec(t)
   const control = /^(?:please\s+)?(pause|stop|resume|continue|next|skip|previous)\b/i.exec(t)
   if (play || control) {

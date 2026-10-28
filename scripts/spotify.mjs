@@ -104,23 +104,115 @@ export function createSpotify({ projectRoot, port }) {
     return result
   }
 
+  async function devices() {
+    const { devices: list = [] } = await api('/me/player/devices')
+    return list
+  }
+
   async function pickDevice() {
-    const { devices = [] } = await api('/me/player/devices')
-    const device = devices.find((d) => d.is_active) ?? devices.find((d) => d.type === 'Computer') ?? devices[0]
-    if (!device) throw new Error('No Spotify device is available. Open Spotify on your PC or phone first.')
-    return device.id
+    const list = (await devices()).filter((d) => !d.is_restricted)
+    const wanted = (process.env.SPOTIFY_DEVICE ?? '').trim().toLowerCase()
+    const named = wanted ? list.find((d) => d.name.toLowerCase().includes(wanted)) : undefined
+    // Only auto-play on your own computer or phone, never on a shared speaker.
+    const mine = list.filter((d) => ['Computer', 'Smartphone', 'Tablet'].includes(d.type))
+    const device = named ?? mine.find((d) => d.is_active) ?? mine[0]
+    if (!device) {
+      const seen = list.length ? ` I can only see ${list.map((d) => d.name).join(' and ')}.` : ''
+      throw new Error(`I can't find Spotify on your computer or phone.${seen} Open Spotify there, play anything for a second, and try again.`)
+    }
+    return device
+  }
+
+  const norm = (value) => String(value).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+  const isCover = (track) => /made popular|originally performed|karaoke|tribute|in the style of|backing (?:track|version)|instrumental version/i.test(track.name)
+    || track.artists.some((artist) => /karaoke|tribute|party tyme|cover|sing[- ]?along/i.test(artist.name))
+
+  async function search(q, type, limit) {
+    const result = await api(`/search?${new URLSearchParams({ q, type, limit: String(limit) })}`)
+    return result[`${type}s`]?.items?.filter(Boolean) ?? []
+  }
+
+  function pickTrack(items, artist) {
+    const real = items.filter((track) => !isCover(track))
+    const pool = real.length ? real : items
+    if (artist) {
+      const wanted = norm(artist)
+      const matching = pool.filter((track) => track.artists.some((a) => {
+        const name = norm(a.name)
+        return name === wanted || name.includes(wanted) || wanted.includes(name)
+      }))
+      if (matching.length) return matching.sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))[0]
+    }
+    return pool[0]
+  }
+
+  // Turns a spoken request into a Spotify item to play.
+  async function resolve(spoken, kind) {
+    let text = spoken.trim().replace(/[.?!]+$/, '').replace(/\s+on spotify$/i, '')
+    if (kind === 'playlist' || kind === 'album') {
+      const item = (await search(text, kind, 1))[0]
+      if (!item) throw new Error(`I couldn't find that ${kind} on Spotify.`)
+      return { item, label: item.name, context: true }
+    }
+    text = text.replace(/^(?:some|a|an|any)\s+(?=(?:songs?|tracks?|music|something|anything|stuff|hits)\b)/i, '')
+
+    const artistOnly = /^(?:songs?|tracks?|music|something|anything|stuff|hits)\s+(?:by|from)\s+(.+)$/i.exec(text)
+    if (artistOnly) {
+      const item = (await search(artistOnly[1], 'artist', 1))[0]
+      if (!item) throw new Error(`I couldn't find the artist ${artistOnly[1]} on Spotify.`)
+      return { item, label: item.name, context: true }
+    }
+
+    const byArtist = /^(.+?)\s+by\s+(.+)$/i.exec(text)
+    if (byArtist) {
+      const [, title, artist] = byArtist
+      let tracks = await search(`track:"${title}" artist:"${artist}"`, 'track', 10)
+      if (!tracks.length) tracks = await search(`${title} ${artist}`, 'track', 10)
+      const track = pickTrack(tracks, artist)
+      if (!track) throw new Error(`I couldn't find ${title} by ${artist} on Spotify.`)
+      return { item: track, label: `${track.name} by ${track.artists[0]?.name}`, context: false }
+    }
+
+    const [artists, tracks] = await Promise.all([search(text, 'artist', 1), search(text, 'track', 10)])
+    const artist = artists[0]
+    const track = pickTrack(tracks)
+    if (artist && norm(artist.name) === norm(text) && (!track || norm(track.name) !== norm(text))) {
+      return { item: artist, label: artist.name, context: true }
+    }
+    if (!track) throw new Error(`I couldn't find "${text}" on Spotify.`)
+    return { item: track, label: `${track.name} by ${track.artists[0]?.name}`, context: false }
+  }
+
+  const sleep = (ms) => new Promise((resolveTimer) => setTimeout(resolveTimer, ms))
+
+  async function startPlayback(deviceId, body) {
+    const put = () => api(`/me/player/play?device_id=${encodeURIComponent(deviceId)}`, { method: 'PUT', body: JSON.stringify(body) })
+    try {
+      await put()
+    } catch (error) {
+      // A sleeping device needs to be woken by a transfer before it accepts a play command.
+      await api('/me/player', { method: 'PUT', body: JSON.stringify({ device_ids: [deviceId], play: false }) })
+      await sleep(800)
+      await put()
+    }
   }
 
   async function play(query, kind = 'track') {
-    const type = ['track', 'artist', 'playlist', 'album'].includes(kind) ? kind : 'track'
-    const found = await api(`/search?${new URLSearchParams({ q: query, type, limit: '1' })}`)
-    const item = found[`${type}s`]?.items?.[0]
-    if (!item) throw new Error(`I couldn't find "${query}" on Spotify.`)
-    const deviceId = await pickDevice()
-    const body = type === 'track' ? { uris: [item.uri] } : { context_uri: item.uri }
-    await api(`/me/player/play?device_id=${encodeURIComponent(deviceId)}`, { method: 'PUT', body: JSON.stringify(body) })
-    const by = item.artists?.[0]?.name
-    return `Playing ${item.name}${by ? ` by ${by}` : ''}.`
+    const { item, label, context } = await resolve(query, kind)
+    const device = await pickDevice()
+    const body = context ? { context_uri: item.uri } : { uris: [item.uri] }
+    await startPlayback(device.id, body)
+    await sleep(1500)
+    const state = await api('/me/player').catch(() => ({}))
+    if (!state.is_playing) {
+      await startPlayback(device.id, body)
+      await sleep(1500)
+      const retry = await api('/me/player').catch(() => ({}))
+      if (!retry.is_playing) {
+        throw new Error(`Spotify accepted ${label} but ${device.name} is not playing. Open Spotify on ${device.name} and try again.`)
+      }
+    }
+    return `Playing ${label} on ${device.name}.`
   }
 
   async function control(action) {
@@ -136,5 +228,5 @@ export function createSpotify({ projectRoot, port }) {
     return entry[2]
   }
 
-  return { status, startAuth, finishAuth, play, control }
+  return { status, startAuth, finishAuth, devices, resolve, play, control }
 }

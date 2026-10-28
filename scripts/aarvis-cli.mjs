@@ -297,8 +297,9 @@ async function siriAnswer(text) {
 }
 
 async function handleSiri(request, response) {
-  const supplied = Buffer.from(String(request.headers['x-aarvis-key'] ?? ''))
-  const expected = Buffer.from(siriKey)
+  console.log(`[siri] request received at ${new Date().toLocaleTimeString()}`)
+  const supplied = Buffer.from(String(request.headers['x-aarvis-key'] ?? '').trim().toLowerCase())
+  const expected = Buffer.from(siriKey.toLowerCase())
   if (!siriKey || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
     sendJson(response, 401, { error: 'Invalid Aarvis key.' })
     return

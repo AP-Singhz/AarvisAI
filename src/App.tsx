@@ -103,6 +103,9 @@ function App() {
   })
   const [codeTaskId, setCodeTaskId] = useState('')
   const [codeTaskStatus, setCodeTaskStatus] = useState('')
+  const [google, setGoogle] = useState({ configured: false, connected: false })
+  const [proposal, setProposal] = useState<{ id: string; summary: string; kind: string } | null>(null)
+  const proposalRef = useRef<{ id: string; summary: string; kind: string } | null>(null)
   const taskInput = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const noticeTimer = useRef<number | undefined>(undefined)
@@ -183,6 +186,20 @@ function App() {
       window.clearTimeout(timer)
     }
   }, [codeTaskId, cliToken])
+
+  useEffect(() => {
+    if (!cliToken) return
+    let cancelled = false
+    fetch('/api/google/status', { headers: { Authorization: `Bearer ${cliToken}` } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((status: { configured: boolean; connected: boolean } | null) => {
+        if (!cancelled && status) setGoogle(status)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [cliToken])
 
   useEffect(() => {
     return () => {
@@ -273,21 +290,124 @@ function App() {
     }
   }
 
+  async function bridge<T>(route: string, body?: unknown): Promise<T> {
+    const response = await fetch(route, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Authorization: `Bearer ${cliToken}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const result = (await response.json().catch(() => ({}))) as T & { error?: string }
+    if (!response.ok) throw new Error(result.error ?? `Request failed (${response.status}).`)
+    return result
+  }
+
+  function setPendingProposal(next: { id: string; summary: string; kind: string } | null) {
+    proposalRef.current = next
+    setProposal(next)
+  }
+
+  async function connectGoogle() {
+    try {
+      const { url } = await bridge<{ url: string }>('/api/google/start', {})
+      window.location.href = url
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Couldn't start Google sign-in.")
+    }
+  }
+
+  async function proposeGoogle(kind: 'event' | 'draft', prompt: string) {
+    try {
+      const result = await bridge<{ id: string; summary: string; kind: string }>('/api/google/propose', { kind, prompt })
+      setPendingProposal(result)
+      const message = `${kind === 'event' ? 'Shall I add' : 'Shall I save'} ${result.summary}? Say confirm or cancel.`
+      showNotice(message)
+      void speak(message)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Google request failed.'
+      showNotice(message)
+      void speak(message)
+    }
+  }
+
+  async function confirmProposal() {
+    const current = proposalRef.current
+    if (!current) return
+    setPendingProposal(null)
+    try {
+      const result = await bridge<{ message: string }>('/api/google/confirm', { id: current.id })
+      showNotice(result.message)
+      void speak(result.message)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Google request failed.'
+      showNotice(message)
+      void speak(message)
+    }
+  }
+
+  function cancelProposal() {
+    setPendingProposal(null)
+    showNotice('Cancelled. Nothing was saved.')
+    void speak('Cancelled. Nothing was saved.')
+  }
+
+  async function googleBriefing(kind: 'morning' | 'evening') {
+    const data = await bridge<{
+      events: { title: string; start: string; allDay: boolean }[]
+      inbox: { unreadEstimate: number; messages: { from: string; subject: string }[] }
+    }>('/api/google/briefing')
+    const today = new Date().toDateString()
+    const time = (iso: string, allDay: boolean) => allDay ? 'all day' : new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    const describe = (list: typeof data.events) => list.map((event) => `${event.title}, ${time(event.start, event.allDay)}`).join('. ')
+    const todayEvents = data.events.filter((event) => new Date(event.start).toDateString() === today)
+    const tomorrowEvents = data.events.filter((event) => new Date(event.start).toDateString() !== today)
+    const mail = data.inbox.messages.length
+      ? `You have unread email, including ${data.inbox.messages.slice(0, 3).map((message) => `${message.from} about ${message.subject}`).join('. ')}.`
+      : 'Your inbox has no unread messages.'
+    return kind === 'morning'
+      ? `${todayEvents.length ? `Today you have ${todayEvents.length} event${todayEvents.length === 1 ? '' : 's'}: ${describe(todayEvents)}.` : 'Your calendar is clear today.'} ${mail}`
+      : `${tomorrowEvents.length ? `Tomorrow you have: ${describe(tomorrowEvents)}.` : 'Nothing is scheduled for tomorrow.'} ${mail}`
+  }
+
   function runBriefing(kind: 'morning' | 'evening') {
     const openTasks = tasks.filter((task) => !task.completed)
     const doneTasks = tasks.filter((task) => task.completed)
     const trackedTasks = tasks.length
       ? tasks.map((task) => `${task.completed ? 'Completed' : 'Still open'}: ${task.title}`).join('. ')
       : 'There are no tasks in the local list yet.'
-    const response = kind === 'morning'
-      ? `Good morning, Master. ${openTasks.length ? `You have ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'}: ${openTasks.map((task) => task.title).join('. ')}.` : 'Your local task list is clear.'} Calendar, weather, email priorities, commute and Nest updates will be included after their connections are set up.`
-      : `Evening debrief, Master. You completed ${doneTasks.length} of ${tasks.length} tracked tasks. ${trackedTasks} Tomorrow’s calendar and inbox follow-ups will appear when Google is connected. I will not start Spotify unless you explicitly ask me to play something.`
-    showNotice(response)
-    speak(response)
+    const taskLine = kind === 'morning'
+      ? `${openTasks.length ? `You have ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'}: ${openTasks.map((task) => task.title).join('. ')}.` : 'Your local task list is clear.'}`
+      : `You completed ${doneTasks.length} of ${tasks.length} tracked tasks. ${trackedTasks}`
+    const opening = kind === 'morning' ? 'Good morning, Master.' : 'Evening debrief, Master.'
+    const finish = (extra: string) => {
+      const response = `${opening} ${taskLine} ${extra}`
+      showNotice(response)
+      void speak(response)
+    }
+    if (google.connected && cliToken) {
+      googleBriefing(kind).then(
+        (extra) => finish(extra),
+        (error: unknown) => finish(`I couldn't reach Google: ${error instanceof Error ? error.message : 'unknown error'}.`),
+      )
+      return
+    }
+    finish(kind === 'morning'
+      ? 'Calendar and email will be included once Google is connected.'
+      : 'Tomorrow’s calendar and inbox follow-ups will appear when Google is connected. I will not start Spotify unless you explicitly ask me to play something.')
   }
 
   async function handleVoiceCommand(rawCommand: string) {
     const command = rawCommand.trim().replace(/^hey aarvis[,. ]*/i, '')
+    if (proposalRef.current) {
+      if (/^(yes|yeah|confirm|confirmed|go ahead|do it|save it|that'?s right|correct)\b/i.test(command)) {
+        void confirmProposal()
+        return
+      }
+      if (/^(no|nope|cancel|stop|never ?mind|don'?t)\b/i.test(command)) {
+        cancelProposal()
+        return
+      }
+      setPendingProposal(null)
+    }
     if (/\b(good morning|morning briefing|morning routine|start my day)\b/i.test(command)) {
       runBriefing('morning')
       return
@@ -323,17 +443,52 @@ function App() {
       return
     }
 
-    if (/\b(schedule|calendar|meeting|appointment)\b/i.test(command)) {
-      const response = "Google Calendar isn't connected yet, so I haven't created an event. Connect your Google account to enable scheduling."
-      showNotice(response)
-      speak(response)
+    if (/\b(schedule|calendar|meeting|appointment|remind me)\b/i.test(command)) {
+      if (!google.connected || !cliToken) {
+        const response = "Google Calendar isn't connected yet, so I haven't created an event. Connect your Google account to enable scheduling."
+        showNotice(response)
+        speak(response)
+        return
+      }
+      if (/\b(what'?s|what is|show|read|do i have)\b.*\b(calendar|schedule|today|tomorrow)\b/i.test(command)) {
+        try {
+          const summary = await googleBriefing(/tomorrow/i.test(command) ? 'evening' : 'morning')
+          showNotice(summary)
+          void speak(summary)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Google request failed.'
+          showNotice(message)
+          void speak(message)
+        }
+        return
+      }
+      await proposeGoogle('event', command)
       return
     }
 
-    if (/\b(gmail|email|draft|send an email)\b/i.test(command)) {
-      const response = 'Gmail is not connected yet, so I have not read or drafted any message. Gmail will never send a message without your review.'
-      showNotice(response)
-      speak(response)
+    if (/\b(gmail|email|e-mail|draft|inbox)\b/i.test(command)) {
+      if (!google.connected || !cliToken) {
+        const response = 'Gmail is not connected yet, so I have not read or drafted any message. Gmail will never send a message without your review.'
+        showNotice(response)
+        speak(response)
+        return
+      }
+      if (/\b(draft|write|compose)\b/i.test(command)) {
+        await proposeGoogle('draft', command)
+        return
+      }
+      try {
+        const data = await bridge<{ inbox: { messages: { from: string; subject: string }[] } }>('/api/google/briefing').then((result) => result.inbox)
+        const response = data.messages.length
+          ? `You have unread email, including ${data.messages.slice(0, 5).map((message) => `${message.from} about ${message.subject}`).join('. ')}.`
+          : 'Your inbox has no unread messages.'
+        showNotice(response)
+        void speak(response)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Google request failed.'
+        showNotice(message)
+        void speak(message)
+      }
       return
     }
 
@@ -596,6 +751,15 @@ function App() {
                 </button>
               </div>
               <div className="wake-word-note">{voiceEngineStatus}</div>
+              {proposal && (
+                <div className="proposal-card" role="alertdialog" aria-label="Confirm Google action">
+                  <p>{proposal.summary}</p>
+                  <div>
+                    <button type="button" onClick={() => void confirmProposal()}>Confirm</button>
+                    <button type="button" onClick={cancelProposal}>Cancel</button>
+                  </div>
+                </div>
+              )}
             </div>
             <button
               className={`core-art${voiceState === 'listening' ? ' core-listening' : ''}`}
@@ -736,12 +900,12 @@ function App() {
               <div className="integration-row">
                 <div className="integration-icon calendar-icon">▦</div>
                 <div className="integration-copy"><strong>Google Calendar</strong><span>Read your day &amp; schedule events</span></div>
-                <span className="connect-label">COMING UP</span>
+                {google.connected ? <span className="connect-label">CONNECTED</span> : <button className="connect-button" type="button" disabled={!google.configured} onClick={() => void connectGoogle()}>{google.configured ? 'CONNECT' : 'NEEDS .ENV'}</button>}
               </div>
               <div className="integration-row">
                 <div className="integration-icon gmail-icon">G</div>
-                <div className="integration-copy"><strong>Gmail</strong><span>Inbox summaries &amp; follow-ups</span></div>
-                <span className="connect-label">COMING UP</span>
+                <div className="integration-copy"><strong>Gmail</strong><span>Inbox summaries &amp; drafts · never auto-sends</span></div>
+                {google.connected ? <span className="connect-label">CONNECTED</span> : <button className="connect-button" type="button" disabled={!google.configured} onClick={() => void connectGoogle()}>{google.configured ? 'CONNECT' : 'NEEDS .ENV'}</button>}
               </div>
               <div className="integration-row">
                 <div className="integration-icon local-ai-icon">✳</div>

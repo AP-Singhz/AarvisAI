@@ -37,6 +37,14 @@ Speech responses use the open-source [Kokoro-82M model](https://huggingface.co/o
 
 The app does not currently schedule Google Calendar events, create reliable background alarms, send notifications, listen for a wake word, or control Google Home. iPhone web apps cannot run an always-on background wake-word listener. Those capabilities need supported iPhone integrations and explicit service authorization; browser timers are not a safe replacement for iPhone alarms.
 
+## Google Calendar and Gmail
+
+1. Copy `.env.example` to `.env` and replace the placeholder with your OAuth client secret. `.env` is git-ignored.
+2. Run `npm start`, open Connections, and click **Connect**. In Testing mode Google shows an "unverified app" warning; choose Advanced, then Continue.
+3. Refresh tokens are stored in `.aarvis/google-tokens.json` (git-ignored).
+
+Scopes are Calendar events, Gmail read-only, and Gmail compose. Calendar events and email drafts are read back and only saved after you say or click **Confirm**. Aarvis saves drafts and never sends email. Briefings include today's and tomorrow's events and your latest unread email.
+
 ## Next steps
 
 1. Add a secure Google OAuth flow and backend for Calendar event creation and explicitly scoped Gmail features; read back event details and confirm before saving.

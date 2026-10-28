@@ -5,9 +5,12 @@ import { mkdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createGoogle } from './google.mjs'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.env.AARVIS_CLI_PORT ?? 4179)
+const google = createGoogle({ projectRoot, port })
+const proposals = new Map()
 const ollamaUrl = new URL(process.env.AARVIS_OLLAMA_URL ?? 'http://127.0.0.1:11434')
 const ollamaModel = process.env.AARVIS_OLLAMA_MODEL ?? 'qwen3:4b'
 const token = process.env.AARVIS_CLI_TOKEN || randomBytes(32).toString('hex')
@@ -195,7 +198,141 @@ async function handleCodeTask(taskId, prompt) {
   return task
 }
 
+async function ollamaJson(system, prompt) {
+  const response = await fetch(new URL('/api/chat', ollamaUrl), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(120_000),
+    body: JSON.stringify({
+      model: ollamaModel,
+      stream: false,
+      think: false,
+      format: 'json',
+      messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+      options: { temperature: 0 },
+    }),
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(result?.error ?? `Ollama returned HTTP ${response.status}.`)
+  try {
+    return JSON.parse(result.message.content)
+  } catch {
+    throw new Error('The local AI did not return a usable answer. Please rephrase and try again.')
+  }
+}
+
+const pad = (value) => String(value).padStart(2, '0')
+const localStamp = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00`
+
+async function proposeEvent(prompt) {
+  const now = new Date()
+  const parsed = await ollamaJson(
+    `Extract a calendar event from the request. Current local date and time: ${localStamp(now)} (${now.toLocaleDateString('en-US', { weekday: 'long' })}). Reply with JSON only: {"title": string, "start": "YYYY-MM-DDTHH:mm", "durationMinutes": number}. Resolve relative dates like tomorrow or next Friday. Default duration is 60. If the request lacks a clear date or time, reply {"error": "reason"}.`,
+    prompt,
+  )
+  if (parsed.error) throw new Error(String(parsed.error))
+  const start = new Date(String(parsed.start))
+  const minutes = Number(parsed.durationMinutes) || 60
+  if (typeof parsed.title !== 'string' || !parsed.title.trim() || Number.isNaN(start.getTime()) || minutes < 5 || minutes > 1440) {
+    throw new Error('I could not work out the event title and time. Please say it again with a date and time.')
+  }
+  const end = new Date(start.getTime() + minutes * 60_000)
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const proposal = { kind: 'event', title: parsed.title.trim().slice(0, 200), start: localStamp(start), end: localStamp(end), timeZone }
+  const when = start.toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return { proposal, summary: `${proposal.title} on ${when} for ${minutes} minutes` }
+}
+
+async function proposeDraft(prompt) {
+  const parsed = await ollamaJson(
+    'Write an email draft from the request. Reply with JSON only: {"to": string, "subject": string, "body": string}. Use the recipient email address exactly as stated; if no email address is given, reply {"error": "reason"}. Write the body in plain, polite text signed "Aaron".',
+    prompt,
+  )
+  if (parsed.error) throw new Error(String(parsed.error))
+  if (typeof parsed.to !== 'string' || !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(parsed.to.trim()) ||
+    typeof parsed.subject !== 'string' || typeof parsed.body !== 'string' || !parsed.body.trim()) {
+    throw new Error('I need the recipient’s email address to draft that message.')
+  }
+  const proposal = { kind: 'draft', to: parsed.to.trim(), subject: parsed.subject.trim().slice(0, 200), body: parsed.body.trim().slice(0, 5000) }
+  return { proposal, summary: `A draft to ${proposal.to} with subject ${proposal.subject}. It will be saved as a draft, not sent` }
+}
+
+async function handleGoogleRoute(request, response, origin) {
+  const url = request.url ?? ''
+  if (request.method === 'GET' && url === '/api/google/status') {
+    sendJson(response, 200, google.status(), origin)
+    return true
+  }
+  if (request.method === 'POST' && url === '/api/google/start') {
+    sendJson(response, 200, { url: google.startAuth() }, origin)
+    return true
+  }
+  if (request.method === 'GET' && url === '/api/google/briefing') {
+    const start = new Date()
+    start.setHours(0, 0, 0, 0)
+    const end = new Date(start)
+    end.setDate(end.getDate() + 2)
+    const [events, inbox] = await Promise.all([
+      google.listEvents(start.toISOString(), end.toISOString()),
+      google.inboxSummary(),
+    ])
+    sendJson(response, 200, { events, inbox }, origin)
+    return true
+  }
+  if (request.method === 'POST' && (url === '/api/google/propose' || url === '/api/google/confirm')) {
+    const body = await readJson(request)
+    if (url === '/api/google/propose') {
+      if (typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > maxPromptLength) {
+        throw new Error(`Prompt must be 1-${maxPromptLength} characters.`)
+      }
+      if (!google.status().connected) throw new Error('Google is not connected.')
+      const result = body.kind === 'draft' ? await proposeDraft(body.prompt.trim()) : await proposeEvent(body.prompt.trim())
+      const id = randomUUID()
+      proposals.set(id, { ...result.proposal, expires: Date.now() + 10 * 60_000 })
+      if (proposals.size > 20) proposals.delete(proposals.keys().next().value)
+      sendJson(response, 200, { id, summary: result.summary, kind: result.proposal.kind }, origin)
+      return true
+    }
+    const proposal = proposals.get(body.id)
+    proposals.delete(body.id)
+    if (!proposal || proposal.expires < Date.now()) throw new Error('That request expired. Please ask again.')
+    if (proposal.kind === 'event') {
+      await google.createEvent(proposal)
+      sendJson(response, 200, { message: `${proposal.title} has been added to your Google Calendar.` }, origin)
+    } else {
+      await google.createDraft(proposal)
+      sendJson(response, 200, { message: `The draft to ${proposal.to} is saved in Gmail. I have not sent it.` }, origin)
+    }
+    return true
+  }
+  return false
+}
+
+function handleGoogleCallback(request, response) {
+  const params = new URL(request.url, 'http://localhost').searchParams
+  const code = params.get('code')
+  const state = params.get('state')
+  const finish = (message, ok) => {
+    response.writeHead(ok ? 302 : 400, ok
+      ? { Location: 'http://localhost:5173/?google=connected', 'Cache-Control': 'no-store' }
+      : { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+    response.end(ok ? undefined : message)
+  }
+  if (!code || !state) {
+    finish('Google sign-in was cancelled or incomplete. Close this tab and try again from Aarvis.', false)
+    return
+  }
+  google.finishAuth(code, state).then(
+    () => finish('', true),
+    (error) => finish(error instanceof Error ? error.message : 'Google sign-in failed.', false),
+  )
+}
+
 function handleRequest(request, response) {
+  if (request.method === 'GET' && request.url?.startsWith('/auth/google/callback')) {
+    handleGoogleCallback(request, response)
+    return
+  }
   const origin = request.headers.origin
   if (origin && !allowedOrigin.test(origin)) {
     sendJson(response, 403, { error: 'Requests must come from the local Aarvis app.' })
@@ -219,6 +356,16 @@ function handleRequest(request, response) {
       active: runningTasks.size > 0,
       ai: { provider: 'ollama', model: ollamaModel },
     }, origin)
+    return
+  }
+  if (request.url?.startsWith('/api/google/')) {
+    handleGoogleRoute(request, response, origin).then((handled) => {
+      if (!handled) sendJson(response, 404, { error: 'Not found.' }, origin)
+    }).catch((error) => {
+      if (!response.headersSent) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : 'Google request failed.' }, origin)
+      }
+    })
     return
   }
   if (request.method === 'GET' && request.url?.startsWith('/api/code-tasks/')) {

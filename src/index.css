@@ -149,6 +149,14 @@ h1, h2, p { margin-top: 0; }
 .hud-wave span { width: 3px; height: 5px; border-radius: 2px; background: var(--cyan); box-shadow: 0 0 6px rgba(102,228,220,.6); }
 .voice-listening .hud-wave span, .voice-speaking .hud-wave span { animation: hud-bar .9s ease-in-out infinite alternate; }
 .voice-idle .hud-wave span { opacity: .35; }
+.connect-button { padding: 4px 9px; border: 1px solid rgba(102,228,220,.45); border-radius: 4px; color: var(--cyan); background: rgba(102,228,220,.08); font-family: var(--mono); font-size: 8px; letter-spacing: .06em; cursor: pointer; }
+.connect-button:hover:not(:disabled) { background: rgba(102,228,220,.18); }
+.connect-button:disabled { color: #72878e; border-color: rgba(102,228,220,.15); cursor: not-allowed; }
+.proposal-card { position: relative; z-index: 2; max-width: 320px; margin-top: 10px; padding: 9px 11px; border: 1px solid rgba(102,228,220,.45); border-radius: 6px; background: rgba(8,27,34,.88); }
+.proposal-card p { margin: 0 0 8px; color: #cfe9ea; font-size: 10px; line-height: 1.5; }
+.proposal-card div { display: flex; gap: 6px; }
+.proposal-card button { padding: 5px 10px; border: 1px solid rgba(102,228,220,.4); border-radius: 4px; color: var(--cyan); background: rgba(102,228,220,.08); font-size: 9px; font-weight: 600; cursor: pointer; }
+.proposal-card button:first-child { color: #06171b; background: var(--cyan); }
 @keyframes hud-bar { from { height: 4px; } to { height: 24px; } }
 @keyframes orbit { to { transform: rotate(398deg); } }
 @keyframes orbit-reverse { to { transform: rotate(-398deg); } }

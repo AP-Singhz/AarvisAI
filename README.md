@@ -43,7 +43,7 @@ Aarvis runs on your PC; the phone reaches it over [Tailscale](https://tailscale.
 2. Run `tailscale serve --bg --https=443 http://localhost:5173` on the PC, then open the printed `https://<pc>.<tailnet>.ts.net` link in Safari and **Add to Home Screen**.
 3. For hands-free use, set `AARVIS_SIRI_KEY` in `.env` and build a Shortcut named **Ask Aarvis**: Dictate Text → Get Contents of URL (`POST https://<pc>.<tailnet>.ts.net/api/siri`, header `X-Aarvis-Key`, JSON body `text` = Dictated Text) → Get Dictionary Value `answer` → Speak Text. Then say "Hey Siri, Ask Aarvis".
 
-The Siri endpoint answers calendar and email questions, controls Spotify, schedules events and drafts emails with a spoken yes/no confirmation, and falls back to the local AI. Browser wake-word listening ("Hey Aarvis") only works while the page is open; iOS does not allow background listening in a web app.
+The Siri endpoint answers calendar and email questions, controls Spotify, schedules events and drafts emails with a spoken yes/no confirmation, and falls back to the local AI. Say "Hey Siri, open Aarvis" to open the home-screen app. Avoid the word "Jarvis" in shortcut names: Siri answers it with a built-in joke before looking at shortcuts. Browser wake-word listening ("Hey Aarvis") only works while the page is open; iOS does not allow background listening in a web app.
 
 ## Spotify
 

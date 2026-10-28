@@ -43,11 +43,12 @@ let voiceModelPromise: Promise<KokoroModel> | null = null
 
 function loadVoiceModel() {
   if (!voiceModelPromise) {
-    voiceModelPromise = import('kokoro-js')
+    const load = (device: 'webgpu' | 'wasm') => import('kokoro-js')
       .then(({ KokoroTTS }) => KokoroTTS.from_pretrained(VOICE_MODEL_ID, {
-        dtype: 'q8',
-        device: 'wasm',
+        dtype: device === 'webgpu' ? 'fp32' : 'q8',
+        device,
       }))
+    voiceModelPromise = (('gpu' in navigator) ? load('webgpu').catch(() => load('wasm')) : load('wasm'))
       .catch((error: unknown) => {
         voiceModelPromise = null
         throw error
@@ -330,35 +331,38 @@ function App() {
       const tts = await loadVoiceModel()
       if (requestId !== speechRequestRef.current) return
 
-      const output = await tts.generate(message, { voice: 'bm_george', speed: 0.95 })
-      if (requestId !== speechRequestRef.current) return
+      // Speak sentence by sentence so audio starts after the first one is generated.
+      const sentences = message.match(/[^.!?\n]+[.!?]*/g)?.map((s) => s.trim()).filter(Boolean) ?? [message]
+      const generate = (text: string) => tts.generate(text, { voice: 'bm_george', speed: 0.95 })
+      let next: ReturnType<typeof generate> | null = generate(sentences[0])
+      for (let i = 0; i < sentences.length; i += 1) {
+        const output = await next!
+        if (requestId !== speechRequestRef.current) return
+        next = i + 1 < sentences.length ? generate(sentences[i + 1]) : null
 
-      const objectUrl = URL.createObjectURL(output.toBlob())
-      const audio = new Audio(objectUrl)
-      speechObjectUrlRef.current = objectUrl
-      speechAudioRef.current = audio
-      audio.onplay = () => {
-        if (requestId !== speechRequestRef.current) return
-        setSpeechStatus('playing')
-        setVoiceState('speaking')
-        setVoiceEngineStatus('KOKORO · BM GEORGE · RUNNING LOCALLY')
-      }
-      audio.onended = () => {
-        if (requestId !== speechRequestRef.current) return
         clearSpeechAudio()
-        setSpeechStatus('ready')
-        setVoiceState('idle')
-        setVoiceEngineStatus('LOCAL NEURAL VOICE · BRITISH ENGLISH')
-      }
-      audio.onerror = () => {
+        const objectUrl = URL.createObjectURL(output.toBlob())
+        const audio = new Audio(objectUrl)
+        speechObjectUrlRef.current = objectUrl
+        speechAudioRef.current = audio
+        const finished = new Promise<void>((resolve, reject) => {
+          audio.onended = () => resolve()
+          audio.onerror = () => reject(new Error('The generated voice audio could not be played.'))
+        })
+        audio.onplay = () => {
+          if (requestId !== speechRequestRef.current) return
+          setSpeechStatus('playing')
+          setVoiceState('speaking')
+          setVoiceEngineStatus('KOKORO · BM GEORGE · RUNNING LOCALLY')
+        }
+        await audio.play()
+        await finished
         if (requestId !== speechRequestRef.current) return
-        clearSpeechAudio()
-        setSpeechStatus('ready')
-        setVoiceState('idle')
-        setVoiceEngineStatus('LOCAL VOICE PLAYBACK ERROR')
-        showNotice('The generated voice audio could not be played. Try again or check your browser audio settings.')
       }
-      await audio.play()
+      clearSpeechAudio()
+      setSpeechStatus('ready')
+      setVoiceState('idle')
+      setVoiceEngineStatus('LOCAL NEURAL VOICE · BRITISH ENGLISH')
     } catch (error) {
       if (requestId !== speechRequestRef.current) return
       clearSpeechAudio()

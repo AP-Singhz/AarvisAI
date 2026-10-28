@@ -11,7 +11,7 @@ type Task = {
 type VoiceState = 'idle' | 'listening' | 'processing' | 'speaking'
 
 type RecognitionResultEvent = {
-  results: ArrayLike<ArrayLike<{ transcript: string }>>
+  results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }>
   resultIndex: number
 }
 
@@ -117,6 +117,7 @@ function App() {
   const proposalRef = useRef<{ id: string; summary: string; kind: string } | null>(null)
   const taskInput = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const submitVoiceRef = useRef<(() => void) | null>(null)
   const noticeTimer = useRef<number | undefined>(undefined)
   const speechAudioRef = useRef<HTMLAudioElement | null>(null)
   const speechObjectUrlRef = useRef<string | null>(null)
@@ -722,16 +723,41 @@ function App() {
 
     const recognition = new Recognition()
     recognition.lang = navigator.language || 'en-US'
-    recognition.continuous = false
-    recognition.interimResults = false
-    recognition.onresult = (event) => {
-      const result = event.results[event.resultIndex]?.[0]?.transcript
-      if (!result) return
-      setTranscript(result)
+    recognition.continuous = true
+    recognition.interimResults = true
+    let heard = ''
+    let silenceTimer: number | undefined
+    let submitted = false
+    const submit = () => {
+      window.clearTimeout(silenceTimer)
+      if (submitted) return
+      submitted = true
+      submitVoiceRef.current = null
+      try { recognition.stop() } catch { /* already stopped */ }
+      const text = heard.trim()
+      recognitionRef.current = null
+      if (!text) {
+        setVoiceState('idle')
+        return
+      }
+      setTranscript(text)
       setVoiceState('processing')
-      void handleVoiceCommand(result)
+      void handleVoiceCommand(text)
+    }
+    submitVoiceRef.current = submit
+    recognition.onresult = (event) => {
+      let text = ''
+      for (let i = 0; i < event.results.length; i += 1) text += `${event.results[i]?.[0]?.transcript ?? ''} `
+      heard = text
+      setTranscript(text.trim())
+      window.clearTimeout(silenceTimer)
+      silenceTimer = window.setTimeout(submit, 2000)
     }
     recognition.onerror = (event) => {
+      window.clearTimeout(silenceTimer)
+      if (event.error === 'no-speech' || event.error === 'aborted') return
+      submitted = true
+      submitVoiceRef.current = null
       setVoiceState('idle')
       const response = event.error === 'not-allowed'
         ? 'Microphone access was denied. Allow microphone access in your browser settings to use voice input.'
@@ -739,8 +765,15 @@ function App() {
       showNotice(response)
     }
     recognition.onend = () => {
-      recognitionRef.current = null
-      setVoiceState((current) => current === 'listening' ? 'idle' : current)
+      if (!submitted) {
+        if (heard.trim()) submit()
+        else {
+          window.clearTimeout(silenceTimer)
+          submitVoiceRef.current = null
+          recognitionRef.current = null
+          setVoiceState((current) => current === 'listening' ? 'idle' : current)
+        }
+      }
     }
     recognitionRef.current = recognition
     setTranscript('')
@@ -748,6 +781,7 @@ function App() {
     try {
       recognition.start()
     } catch (error) {
+      submitVoiceRef.current = null
       recognitionRef.current = null
       setVoiceState('idle')
       showNotice(error instanceof Error ? `Couldn't start voice input: ${error.message}` : "Couldn't start voice input.")
@@ -755,6 +789,10 @@ function App() {
   }
 
   function stopVoice() {
+    if (submitVoiceRef.current) {
+      submitVoiceRef.current()
+      return
+    }
     recognitionRef.current?.stop()
     recognitionRef.current = null
     setVoiceState('idle')

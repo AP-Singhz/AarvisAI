@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const env = { ...process.env, AARVIS_CLI_TOKEN: randomBytes(32).toString('hex') }
+const env = { ...process.env, AARVIS_CLI_TOKEN: process.env.AARVIS_CLI_TOKEN || randomBytes(32).toString('hex') }
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 
 const children = [

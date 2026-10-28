@@ -123,6 +123,7 @@ async function handleAssistantChat(prompt) {
       body: JSON.stringify({
         model: ollamaModel,
         stream: false,
+        think: false,
         messages: [
           {
             role: 'system',
@@ -143,11 +144,14 @@ async function handleAssistantChat(prompt) {
       const message = result?.error ?? `Ollama returned HTTP ${response.status}.`
       throw new Error(message)
     }
-    const answer = result?.message?.content
-    if (typeof answer !== 'string' || !answer.trim()) {
+    const raw = result?.message?.content
+    const answer = typeof raw === 'string'
+      ? raw.replace(/^[\s\S]*<\/think>/, '').replace(/<think>[\s\S]*$/, '').trim()
+      : ''
+    if (!answer) {
       throw new Error('Ollama returned an empty assistant response.')
     }
-    return answer.trim()
+    return answer
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw new Error('The local AI request timed out after 2 minutes.')

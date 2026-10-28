@@ -63,6 +63,54 @@ function loadVoiceModel() {
   return voiceModelPromise
 }
 
+function ArcReactor() {
+  const ticks = Array.from({ length: 72 }, (_, index) => index)
+  const triangle = '200,128 262,236 138,236'
+  return (
+    <svg className="reactor" viewBox="0 0 400 400" aria-hidden="true">
+      <defs>
+        <radialGradient id="rx-core" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#eafffd" />
+          <stop offset="35%" stopColor="#7ff6ec" />
+          <stop offset="100%" stopColor="#0f6d72" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id="rx-halo" cx="50%" cy="50%" r="50%">
+          <stop offset="55%" stopColor="#35d8d0" stopOpacity="0" />
+          <stop offset="100%" stopColor="#35d8d0" stopOpacity=".22" />
+        </radialGradient>
+      </defs>
+      <circle cx="200" cy="200" r="196" fill="url(#rx-halo)" />
+      <circle className="rx-line" cx="200" cy="200" r="192" />
+      <g className="rx-spin-rev">
+        {ticks.map((tick) => (
+          <line
+            key={tick}
+            className={tick % 6 === 0 ? 'rx-tick rx-tick-long' : 'rx-tick'}
+            x1="200" y1="14" x2="200" y2={tick % 6 === 0 ? 30 : 22}
+            transform={`rotate(${tick * 5} 200 200)`}
+          />
+        ))}
+      </g>
+      <circle className="rx-dash rx-spin" cx="200" cy="200" r="166" />
+      <circle className="rx-seg rx-spin-rev" cx="200" cy="200" r="150" />
+      <circle className="rx-amber rx-spin" cx="200" cy="200" r="136" />
+      <circle className="rx-line" cx="200" cy="200" r="120" />
+      <g className="rx-spin-slow">
+        {[30, 150, 270].map((angle) => (
+          <line key={angle} className="rx-spoke" x1="200" y1="132" x2="200" y2="82" transform={`rotate(${angle} 200 200)`} />
+        ))}
+        <circle className="rx-line rx-bright" cx="200" cy="200" r="76" />
+      </g>
+      <polygon className="rx-triangle" points={triangle} />
+      <polygon className="rx-triangle rx-triangle-inner" points="200,152 241,222 159,222" />
+      <g className="rx-core">
+        <circle cx="200" cy="200" r="58" fill="url(#rx-core)" />
+        <text x="200" y="217" textAnchor="middle" className="rx-letter">A</text>
+      </g>
+    </svg>
+  )
+}
+
 function isTask(value: unknown): value is Task {
   if (typeof value !== 'object' || value === null) return false
   const task = value as Record<string, unknown>
@@ -910,78 +958,114 @@ function App() {
             </button>
           </section>
 
-          <section className={`hero-card voice-${voiceState}`}>
-            <div className="hero-grid" />
-            <div className="hero-copy">
-              <div className="assistant-status"><span className="status-dot" /> AARVIS VOICE INTERFACE</div>
-              <h2>{voiceState === 'listening' ? 'I’m listening.' : voiceState === 'speaking' ? 'At your service.' : voiceState === 'processing' ? 'On it, Master.' : 'At your command.'}</h2>
-              <p>{transcript ? `“${transcript}”` : 'Tap the core to add a task, ask about your list, or request a code fix.'}</p>
-              <div className="voice-actions">
-                <button
-                  className={`voice-button${voiceState === 'listening' ? ' is-listening' : ''}`}
-                  type="button"
-                  onClick={voiceState === 'listening' ? stopVoice : startVoice}
-                  aria-label={voiceState === 'listening' ? 'Stop listening' : 'Start voice command'}
-                >
-                  <span className="voice-button-icon">{voiceState === 'listening' ? '■' : '◖'}</span>
-                  {voiceState === 'listening' ? 'Stop listening' : 'Tap to talk'}
-                </button>
-                <button
-                  className={`voice-test-button${wakeOn ? ' is-on' : ''}`}
-                  type="button"
-                  onClick={toggleWake}
-                  aria-pressed={wakeOn}
-                >
-                  {wakeOn ? 'Hey Aarvis: ON' : 'Hey Aarvis: OFF'}
-                </button>
-                <button
-                  className="voice-test-button"
-                  type="button"
-                  onClick={speechStatus === 'ready'
-                    ? () => void speak('Good evening, Master. I am Aarvis, your personal assistant. How may I help you?')
-                    : stopSpeech}
-                  aria-label={speechStatus === 'ready' ? 'Hear Aarvis voice sample' : 'Stop Aarvis voice'}
-                >
-                  {speechStatus === 'ready' ? 'Hear voice' : speechStatus === 'loading' ? 'Cancel voice' : 'Stop voice'}
-                </button>
-              </div>
-              <div className="wake-word-note">{voiceEngineStatus}</div>
-              {proposal && (
-                <div className="proposal-card" role="alertdialog" aria-label="Confirm Google action">
-                  <p>{proposal.summary}</p>
-                  <div>
-                    <button type="button" onClick={() => void confirmProposal()}>Confirm</button>
-                    <button type="button" onClick={cancelProposal}>Cancel</button>
-                  </div>
-                </div>
-              )}
+          <section className={`jarvis voice-${voiceState}`} aria-label="Aarvis voice interface">
+            <span className="jv-corner jv-tl" />
+            <span className="jv-corner jv-tr" />
+            <span className="jv-corner jv-bl" />
+            <span className="jv-corner jv-br" />
+            <div className="jv-scan" aria-hidden="true" />
+            <div className="jv-title">
+              <span className="jv-wordmark">A A R V I S</span>
+              <span className="jv-subtitle">PERSONAL INTELLIGENCE · {voiceState === 'idle' ? 'STANDING BY' : voiceState.toUpperCase()}</span>
             </div>
-            <button
-              className={`core-art${voiceState === 'listening' ? ' core-listening' : ''}`}
-              type="button"
-              onClick={voiceState === 'listening' ? stopVoice : startVoice}
-              aria-label={voiceState === 'listening' ? 'Stop listening to Aarvis' : 'Talk to Aarvis'}
-            >
-              <div className="core-orbit orbit-one" />
-              <div className="core-orbit orbit-two" />
-              <div className="core-wave wave-one" />
-              <div className="core-wave wave-two" />
-              <div className="core-ring">
-                <div className="core-inner">
-                  <span className="core-letter">A</span>
-                  <span className="core-line" />
-                </div>
+
+            <div className="jv-side jv-left">
+              <div className="jv-panel">
+                <span className="jv-label">LOCAL TIME</span>
+                <strong className="jv-big">{formatClock(now)}</strong>
+                <span className="jv-sub">{formatDate(now).toUpperCase()}</span>
               </div>
-              <span className="core-spark spark-one" />
-              <span className="core-spark spark-two" />
-            </button>
-            <div className="hud-wordmark" aria-hidden="true">A A R V I S</div>
+              <div className="jv-panel">
+                <span className="jv-label">TASK MATRIX</span>
+                <div className="jv-split">
+                  <div><strong className="jv-num">{pendingCount.toString().padStart(2, '0')}</strong><span>OPEN</span></div>
+                  <div><strong className="jv-num jv-amber">{completedCount.toString().padStart(2, '0')}</strong><span>DONE</span></div>
+                </div>
+                <div className="jv-gauge"><span style={{ width: `${pendingCount + completedCount ? Math.round((completedCount / (pendingCount + completedCount)) * 100) : 0}%` }} /></div>
+              </div>
+              <div className="jv-panel">
+                <span className="jv-label">VOICE CHANNEL</span>
+                <span className="jv-line"><i className={`jv-led${voiceState !== 'idle' ? ' on' : ''}`} /> {voiceState === 'listening' ? 'RECEIVING' : voiceState === 'speaking' ? 'TRANSMITTING' : voiceState === 'processing' ? 'ANALYSING' : 'IDLE'}</span>
+                <span className="jv-sub">{voiceEngineStatus}</span>
+              </div>
+            </div>
+
+            <div className="jv-center">
+              <button
+                className={`jv-core${voiceState === 'listening' ? ' core-listening' : ''}`}
+                type="button"
+                onClick={voiceState === 'listening' ? stopVoice : startVoice}
+                aria-label={voiceState === 'listening' ? 'Stop listening to Aarvis' : 'Talk to Aarvis'}
+              >
+                <ArcReactor />
+              </button>
+              <div className="hero-copy jv-copy">
+                <h2>{voiceState === 'listening' ? 'I’m listening.' : voiceState === 'speaking' ? 'At your service.' : voiceState === 'processing' ? 'On it, Master.' : 'At your command.'}</h2>
+                <p>{transcript ? `“${transcript}”` : 'Tap the core, say “Hey Aarvis”, or ask Siri to “Ask Aarvis”.'}</p>
+                <div className="voice-actions">
+                  <button
+                    className={`voice-button${voiceState === 'listening' ? ' is-listening' : ''}`}
+                    type="button"
+                    onClick={voiceState === 'listening' ? stopVoice : startVoice}
+                    aria-label={voiceState === 'listening' ? 'Stop listening' : 'Start voice command'}
+                  >
+                    <span className="voice-button-icon">{voiceState === 'listening' ? '■' : '◖'}</span>
+                    {voiceState === 'listening' ? 'Stop listening' : 'Tap to talk'}
+                  </button>
+                  <button
+                    className={`voice-test-button${wakeOn ? ' is-on' : ''}`}
+                    type="button"
+                    onClick={toggleWake}
+                    aria-pressed={wakeOn}
+                  >
+                    {wakeOn ? 'Hey Aarvis: ON' : 'Hey Aarvis: OFF'}
+                  </button>
+                  <button
+                    className="voice-test-button"
+                    type="button"
+                    onClick={speechStatus === 'ready'
+                      ? () => void speak('Good evening, Master. I am Aarvis, your personal assistant. How may I help you?')
+                      : stopSpeech}
+                    aria-label={speechStatus === 'ready' ? 'Hear Aarvis voice sample' : 'Stop Aarvis voice'}
+                  >
+                    {speechStatus === 'ready' ? 'Hear voice' : speechStatus === 'loading' ? 'Cancel voice' : 'Stop voice'}
+                  </button>
+                </div>
+                {proposal && (
+                  <div className="proposal-card" role="alertdialog" aria-label="Confirm Google action">
+                    <p>{proposal.summary}</p>
+                    <div>
+                      <button type="button" onClick={() => void confirmProposal()}>Confirm</button>
+                      <button type="button" onClick={cancelProposal}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="jv-side jv-right">
+              <div className="jv-panel">
+                <span className="jv-label">SYSTEMS</span>
+                <ul className="jv-systems">
+                  <li><i className={`jv-led${aiReady ? ' on' : ''}`} /> AI CORE <b>{aiReady ? 'ONLINE' : 'OFFLINE'}</b></li>
+                  <li><i className={`jv-led${google.connected ? ' on' : ''}`} /> CALENDAR · MAIL <b>{google.connected ? 'LINKED' : 'NOT LINKED'}</b></li>
+                  <li><i className={`jv-led${spotify.connected ? ' on' : ''}`} /> SPOTIFY <b>{spotify.connected ? 'LINKED' : 'NOT LINKED'}</b></li>
+                  <li><i className={`jv-led${wakeOn ? ' on' : ''}`} /> WAKE WORD <b>{wakeOn ? 'ARMED' : 'OFF'}</b></li>
+                </ul>
+              </div>
+              <div className="jv-panel">
+                <span className="jv-label">PROTOCOL</span>
+                <span className="jv-line">MODEL · QWEN3 4B</span>
+                <span className="jv-line">VOICE · KOKORO BM GEORGE</span>
+                <span className="jv-line">MEMORY · LOCAL ONLY</span>
+              </div>
+            </div>
+
             <div className="hud-wave" aria-hidden="true">
-              {Array.from({ length: 48 }, (_, index) => (
-                <span key={index} style={{ animationDelay: `${(index % 12) * 0.09}s` }} />
+              {Array.from({ length: 64 }, (_, index) => (
+                <span key={index} style={{ animationDelay: `${(index % 16) * 0.07}s` }} />
               ))}
             </div>
-            <div className="hero-index">{voiceState === 'listening' ? 'LIVE' : '01'} <span>/ 04</span></div>
           </section>
 
           <section className="stat-grid" aria-label="Today's overview">
@@ -1009,13 +1093,13 @@ function App() {
             <article className="routine-card morning-routine">
               <div className="routine-topline"><span className="routine-icon">☼</span><span className="routine-label">START YOUR DAY</span></div>
               <h2>Morning briefing</h2>
-              <p>Calendar · weather · priorities · inbox · commute · Nest</p>
+              <p>Calendar · inbox · priorities · tasks</p>
               <button type="button" onClick={() => runBriefing('morning')}>Preview briefing <span>↗</span></button>
             </article>
             <article className="routine-card evening-routine">
               <div className="routine-topline"><span className="routine-icon">☾</span><span className="routine-label">WIND DOWN</span></div>
               <h2>Evening debrief</h2>
-              <p>Wins · unfinished tasks · tomorrow · follow-ups · thermostat</p>
+              <p>Wins · unfinished tasks · tomorrow · follow-ups</p>
               <button type="button" onClick={() => runBriefing('evening')}>Preview debrief <span>↗</span></button>
             </article>
             <article className="routine-card music-routine">
@@ -1089,7 +1173,7 @@ function App() {
                   <p className="eyebrow">MAKE IT YOURS</p>
                   <h2>Connections</h2>
                 </div>
-                <span className="connection-count">{(google.connected ? 2 : 0) + (spotify.connected ? 1 : 0) + (aiReady ? 1 : 0)} / 5</span>
+                <span className="connection-count">{(google.connected ? 2 : 0) + (spotify.connected ? 1 : 0) + (aiReady ? 1 : 0)} / 4</span>
               </div>
               <p className="panel-description">Connect the services that make Aarvis useful in your everyday routine.</p>
               <div className="integration-row">
@@ -1108,11 +1192,6 @@ function App() {
                 <span className="connect-label">{aiReady ? 'CONNECTED' : 'NOT READY'}</span>
               </div>
               <div className="integration-row">
-                <div className="integration-icon home-icon">⌂</div>
-                <div className="integration-copy"><strong>Google Home / Nest</strong><span>Thermostat &amp; home routines</span></div>
-                <span className="connect-label">COMING UP</span>
-              </div>
-              <div className="integration-row">
                 <div className="integration-icon spotify-icon">♫</div>
                 <div className="integration-copy"><strong>Spotify</strong><span>Plays only when you ask · never routine-triggered</span></div>
                 {spotify.connected ? <span className="connect-label">CONNECTED</span> : <button className="connect-button" type="button" disabled={!spotify.configured} onClick={() => void connectSpotify()}>{spotify.configured ? 'CONNECT' : 'NEEDS .ENV'}</button>}
@@ -1123,7 +1202,7 @@ function App() {
               </div>
               <details className="cli-setup">
                 <summary>Set up local AI &amp; coding assistant</summary>
-                <p>Install Ollama, then run <code>ollama pull qwen3:4b</code>. Start <code>npm run aarvis:cli</code> in this project terminal and paste its session token here. Voice coding requests use Copilot CLI on a separate Git branch; approve its tool requests in that terminal.</p>
+                <p>Install Ollama, then run <code>ollama pull qwen3:4b-instruct-2507-q4_K_M</code>. Start <code>npm run aarvis:cli</code> in this project terminal and paste its session token here. Voice coding requests use Copilot CLI on a separate Git branch; approve its tool requests in that terminal.</p>
                 <label htmlFor="cli-token">Local bridge session token</label>
                 <input
                   id="cli-token"

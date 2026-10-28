@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "start": "node scripts/start.mjs",
     "dev": "vite",
     "aarvis:cli": "node scripts/aarvis-cli.mjs",
     "build": "tsc -b && vite build",

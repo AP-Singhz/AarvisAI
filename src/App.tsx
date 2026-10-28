@@ -35,6 +35,8 @@ type SpeechRecognitionWindow = Window & {
   webkitSpeechRecognition?: new () => SpeechRecognitionLike
 }
 
+declare const __AARVIS_TOKEN__: string
+
 const STORAGE_KEY = 'aarvis.tasks.v1'
 const VOICE_MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX'
 let voiceModelPromise: Promise<KokoroModel> | null = null
@@ -92,6 +94,7 @@ function App() {
   const [speechStatus, setSpeechStatus] = useState<'ready' | 'loading' | 'playing'>('ready')
   const [voiceEngineStatus, setVoiceEngineStatus] = useState('LOCAL NEURAL VOICE · BRITISH ENGLISH')
   const [cliToken, setCliToken] = useState(() => {
+    if (__AARVIS_TOKEN__) return __AARVIS_TOKEN__
     try {
       return sessionStorage.getItem('aarvis.cli-token.v1') ?? ''
     } catch {
@@ -613,6 +616,12 @@ function App() {
               <span className="core-spark spark-one" />
               <span className="core-spark spark-two" />
             </button>
+            <div className="hud-wordmark" aria-hidden="true">A A R V I S</div>
+            <div className="hud-wave" aria-hidden="true">
+              {Array.from({ length: 48 }, (_, index) => (
+                <span key={index} style={{ animationDelay: `${(index % 12) * 0.09}s` }} />
+              ))}
+            </div>
             <div className="hero-index">{voiceState === 'listening' ? 'LIVE' : '01'} <span>/ 04</span></div>
           </section>
 

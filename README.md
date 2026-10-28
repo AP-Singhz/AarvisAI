@@ -1,6 +1,6 @@
-# Aarvis AI
+# Aarvis AI — Personal Voice Assistant
 
-A mobile-friendly personal assistant dashboard built with React, TypeScript, and Vite.
+A voice-first personal assistant dashboard built with React, TypeScript, and Vite. It runs a local LLM (Ollama, Qwen3), speaks with a local neural British voice (Kokoro), integrates Google Calendar and Gmail with confirm-before-save, and can drive code changes through a Copilot CLI bridge. Say "Hey Aarvis" to wake it.
 
 ## Run locally
 

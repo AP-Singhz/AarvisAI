@@ -1,3 +1,5 @@
+param([switch]$Background)
+
 $root = Split-Path -Parent $PSScriptRoot
 $url = 'http://localhost:5173'
 
@@ -20,6 +22,9 @@ if (-not (Test-Up $url)) {
     -RedirectStandardOutput (Join-Path $logs 'server.log') -RedirectStandardError (Join-Path $logs 'server.err.log')
   for ($i = 0; $i -lt 60 -and -not (Test-Up $url); $i++) { Start-Sleep -Milliseconds 500 }
 }
+
+# Background mode (used at login) starts the services without opening a window.
+if ($Background) { return }
 
 # Open Aarvis in its own Chrome app window (same profile, so the microphone permission is remembered).
 $chrome = (Get-Command chrome -ErrorAction SilentlyContinue).Source

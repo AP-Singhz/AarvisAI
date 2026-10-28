@@ -38,15 +38,17 @@ if (-not (Test-Path $iconPath)) {
 $desktop = [Environment]::GetFolderPath('Desktop')
 $shell = New-Object -ComObject WScript.Shell
 
-function New-Shortcut($name, $script, $description) {
-  $link = $shell.CreateShortcut((Join-Path $desktop "$name.lnk"))
+function New-Shortcut($folderPath, $name, $script, $description, $extraArgs = '') {
+  $link = $shell.CreateShortcut((Join-Path $folderPath "$name.lnk"))
   $link.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
-  $link.Arguments = '"' + (Join-Path $here $script) + '"'
+  $link.Arguments = ('"' + (Join-Path $here $script) + '" ' + $extraArgs).Trim()
   $link.WorkingDirectory = Split-Path -Parent $here
   $link.IconLocation = $iconPath
   $link.Description = $description
   $link.Save()
-  Write-Output "Created $name on the Desktop"
+  Write-Output "Created $name in $folderPath"
 }
 
-New-Shortcut 'Aarvis AI' 'launch.vbs' 'Start Aarvis AI and open it in its own window'
+New-Shortcut $desktop 'Aarvis AI' 'launch.vbs' 'Start Aarvis AI and open it in its own window'
+# Starts Ollama and the Aarvis server at login, without opening a window, so the phone works without launching anything.
+New-Shortcut ([Environment]::GetFolderPath('Startup')) 'Aarvis AI (background)' 'launch.vbs' 'Start Aarvis AI services at login' 'background'

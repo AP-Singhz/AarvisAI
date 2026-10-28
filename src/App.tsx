@@ -184,10 +184,14 @@ function App() {
   })
   const commandHandlerRef = useRef<(text: string) => void>(() => undefined)
   const busyRef = useRef(false)
+  const speakingRef = useRef(false)
+  const stopSpeechRef = useRef<() => void>(() => undefined)
 
   useEffect(() => {
     commandHandlerRef.current = (text) => { void handleVoiceCommand(text) }
     busyRef.current = voiceState !== 'idle' || speechStatus !== 'ready'
+    speakingRef.current = voiceState === 'speaking' || speechStatus !== 'ready'
+    stopSpeechRef.current = stopSpeech
   })
 
   const [micState, setMicState] = useState<'unknown' | 'granted' | 'prompt' | 'denied'>('unknown')
@@ -255,12 +259,20 @@ function App() {
     const recognition = new Recognition()
     recognition.lang = 'en-US'
     recognition.continuous = true
-    recognition.interimResults = false
+    recognition.interimResults = true
     recognition.onresult = (event) => {
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const text = event.results[i]?.[0]?.transcript?.trim()
-        if (!text || busyRef.current) continue
+        const result = event.results[i]
+        const text = result?.[0]?.transcript?.trim()
+        if (!text) continue
         const match = wake.exec(text)
+        // Barge-in: "Hey Aarvis, stop" cuts off speech immediately, even from an interim result.
+        if (match && speakingRef.current && /\b(stop|quiet|enough|silence|shush|cancel|shut up|be quiet)\b/i.test(text.slice(match.index + match[0].length))) {
+          stopSpeechRef.current()
+          armed = false
+          continue
+        }
+        if (!result.isFinal || busyRef.current) continue
         if (match) {
           const command = text.slice(match.index + match[0].length).trim()
           if (command) {

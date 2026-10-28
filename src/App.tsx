@@ -111,6 +111,7 @@ function App() {
   const [codeTaskId, setCodeTaskId] = useState('')
   const [codeTaskStatus, setCodeTaskStatus] = useState('')
   const [google, setGoogle] = useState({ configured: false, connected: false })
+  const [spotify, setSpotify] = useState({ configured: false, connected: false })
   const [aiReady, setAiReady] = useState(false)
   const [proposal, setProposal] = useState<{ id: string; summary: string; kind: string } | null>(null)
   const proposalRef = useRef<{ id: string; summary: string; kind: string } | null>(null)
@@ -277,6 +278,12 @@ function App() {
         if (!cancelled && status) setGoogle(status)
       })
       .catch(() => undefined)
+    fetch('/api/spotify/status', { headers: { Authorization: `Bearer ${cliToken}` } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((status: { configured: boolean; connected: boolean } | null) => {
+        if (!cancelled && status) setSpotify(status)
+      })
+      .catch(() => undefined)
     fetch('/api/health', { headers: { Authorization: `Bearer ${cliToken}` } })
       .then((response) => (response.ok ? response.json() : null))
       .then((health: { ai?: { ready?: boolean } } | null) => {
@@ -423,6 +430,15 @@ function App() {
     }
   }
 
+  async function connectSpotify() {
+    try {
+      const { url } = await bridge<{ url: string }>('/api/spotify/start', {})
+      window.location.href = url
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Couldn't start Spotify sign-in.")
+    }
+  }
+
   async function proposeGoogle(kind: 'event' | 'draft', prompt: string) {
     try {
       const result = await bridge<{ id: string; summary: string; kind: string }>('/api/google/propose', { kind, prompt })
@@ -544,10 +560,35 @@ function App() {
       return
     }
 
-    if (/\b(spotify|play music|play .*music)\b/i.test(command)) {
-      const response = 'Spotify is not connected yet. I will only start music after you explicitly ask; music will never start as part of a routine.'
-      showNotice(response)
-      speak(response)
+    const musicWords = /^(?:please\s+)?(?:play|put on|queue up)\s+(.+)$/i.exec(command)
+    const musicControl = /^(?:please\s+)?(pause|stop)(?:\s+(?:the\s+)?(?:music|song|spotify))?$|^(?:please\s+)?(resume|continue)(?:\s+(?:the\s+)?(?:music|song|spotify))?$|^(?:please\s+)?(?:(next|skip)(?:\s+(?:song|track))?|(previous|go back)(?:\s+(?:song|track))?)$/i.exec(command)
+    if (musicWords || musicControl || /\b(spotify|play music)\b/i.test(command)) {
+      if (!spotify.connected || !cliToken) {
+        const response = 'Spotify is not connected yet. Connect it from the Connections panel and I will play on request.'
+        showNotice(response)
+        speak(response)
+        return
+      }
+      try {
+        let message: string
+        if (musicControl) {
+          const word = (musicControl[1] ?? musicControl[2] ?? musicControl[3] ?? musicControl[4] ?? '').toLowerCase()
+          const action = word === 'stop' ? 'pause' : word === 'continue' ? 'resume' : word === 'skip' ? 'next' : word === 'go back' ? 'previous' : word
+          message = (await bridge<{ message: string }>('/api/spotify/control', { action })).message
+        } else if (musicWords) {
+          const query = musicWords[1].replace(/\s+(?:on|in)\s+spotify$/i, '').replace(/^(?:some\s+)?/i, '').trim()
+          const kind = /\bplaylist\b/i.test(query) ? 'playlist' : /\balbum\b/i.test(query) ? 'album' : 'track'
+          message = (await bridge<{ message: string }>('/api/spotify/play', { query: query.replace(/\b(playlist|album)\b/gi, '').trim() || query, kind })).message
+        } else {
+          message = 'Tell me what to play, for example: play Blinding Lights.'
+        }
+        showNotice(message)
+        void speak(message)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Spotify request failed.'
+        showNotice(message)
+        void speak(message)
+      }
       return
     }
 
@@ -1010,7 +1051,7 @@ function App() {
                   <p className="eyebrow">MAKE IT YOURS</p>
                   <h2>Connections</h2>
                 </div>
-                <span className="connection-count">{(google.connected ? 2 : 0) + (aiReady ? 1 : 0)} / 5</span>
+                <span className="connection-count">{(google.connected ? 2 : 0) + (spotify.connected ? 1 : 0) + (aiReady ? 1 : 0)} / 5</span>
               </div>
               <p className="panel-description">Connect the services that make Aarvis useful in your everyday routine.</p>
               <div className="integration-row">
@@ -1035,8 +1076,8 @@ function App() {
               </div>
               <div className="integration-row">
                 <div className="integration-icon spotify-icon">♫</div>
-                <div className="integration-copy"><strong>Spotify</strong><span>Manual voice requests only · never routine-triggered</span></div>
-                <span className="connect-label">COMING UP</span>
+                <div className="integration-copy"><strong>Spotify</strong><span>Plays only when you ask · never routine-triggered</span></div>
+                {spotify.connected ? <span className="connect-label">CONNECTED</span> : <button className="connect-button" type="button" disabled={!spotify.configured} onClick={() => void connectSpotify()}>{spotify.configured ? 'CONNECT' : 'NEEDS .ENV'}</button>}
               </div>
               <div className="integration-tip">
                 <span className="tip-icon">i</span>

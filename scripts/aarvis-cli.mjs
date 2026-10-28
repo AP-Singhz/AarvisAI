@@ -6,10 +6,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createGoogle } from './google.mjs'
+import { createSpotify } from './spotify.mjs'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.env.AARVIS_CLI_PORT ?? 4179)
 const google = createGoogle({ projectRoot, port })
+const spotify = createSpotify({ projectRoot, port })
 const proposals = new Map()
 const ollamaUrl = new URL(process.env.AARVIS_OLLAMA_URL ?? 'http://127.0.0.1:11434')
 const ollamaModel = process.env.AARVIS_OLLAMA_MODEL ?? 'qwen3:4b'
@@ -308,6 +310,50 @@ async function handleGoogleRoute(request, response, origin) {
   return false
 }
 
+async function handleSpotifyRoute(request, response, origin) {
+  const url = request.url ?? ''
+  if (request.method === 'GET' && url === '/api/spotify/status') {
+    sendJson(response, 200, spotify.status(), origin)
+    return true
+  }
+  if (request.method === 'POST' && url === '/api/spotify/start') {
+    sendJson(response, 200, { url: spotify.startAuth() }, origin)
+    return true
+  }
+  if (request.method === 'POST' && url === '/api/spotify/play') {
+    const body = await readJson(request)
+    if (typeof body.query !== 'string' || !body.query.trim() || body.query.length > 200) throw new Error('Tell me what to play.')
+    sendJson(response, 200, { message: await spotify.play(body.query.trim(), body.kind) }, origin)
+    return true
+  }
+  if (request.method === 'POST' && url === '/api/spotify/control') {
+    const body = await readJson(request)
+    sendJson(response, 200, { message: await spotify.control(body.action) }, origin)
+    return true
+  }
+  return false
+}
+
+function handleSpotifyCallback(request, response) {
+  const params = new URL(request.url, 'http://127.0.0.1').searchParams
+  const code = params.get('code')
+  const state = params.get('state')
+  const finish = (message, ok) => {
+    response.writeHead(ok ? 302 : 400, ok
+      ? { Location: 'http://localhost:5173/?spotify=connected', 'Cache-Control': 'no-store' }
+      : { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+    response.end(ok ? undefined : message)
+  }
+  if (!code || !state) {
+    finish('Spotify sign-in was cancelled or incomplete. Close this tab and try again from Aarvis.', false)
+    return
+  }
+  spotify.finishAuth(code, state).then(
+    () => finish('', true),
+    (error) => finish(error instanceof Error ? error.message : 'Spotify sign-in failed.', false),
+  )
+}
+
 function handleGoogleCallback(request, response) {
   const params = new URL(request.url, 'http://localhost').searchParams
   const code = params.get('code')
@@ -341,6 +387,10 @@ async function handleRequestInner(request, response) {
     handleGoogleCallback(request, response)
     return
   }
+  if (request.method === 'GET' && request.url?.startsWith('/auth/spotify/callback')) {
+    handleSpotifyCallback(request, response)
+    return
+  }
   const origin = request.headers.origin
   if (origin && !allowedOrigin.test(origin)) {
     sendJson(response, 403, { error: 'Requests must come from the local Aarvis app.' })
@@ -368,6 +418,16 @@ async function handleRequestInner(request, response) {
       active: runningTasks.size > 0,
       ai: { provider: 'ollama', model: ollamaModel, ready: modelReady },
     }, origin)
+    return
+  }
+  if (request.url?.startsWith('/api/spotify/')) {
+    handleSpotifyRoute(request, response, origin).then((handled) => {
+      if (!handled) sendJson(response, 404, { error: 'Not found.' }, origin)
+    }).catch((error) => {
+      if (!response.headersSent) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : 'Spotify request failed.' }, origin)
+      }
+    })
     return
   }
   if (request.url?.startsWith('/api/google/')) {

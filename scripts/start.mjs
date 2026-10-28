@@ -9,7 +9,7 @@ const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 
 const children = [
   spawn(process.execPath, [path.join(root, 'scripts', 'aarvis-cli.mjs')], { cwd: root, env, stdio: 'inherit' }),
-  spawn(npm, ['run', 'dev', '--', '--open'], { cwd: root, env, stdio: 'inherit', shell: process.platform === 'win32' }),
+  spawn(npm, ['run', 'dev', '--', ...(process.env.AARVIS_NO_OPEN ? [] : ['--open'])], { cwd: root, env, stdio: 'inherit', shell: process.platform === 'win32' }),
 ]
 
 function stop() {

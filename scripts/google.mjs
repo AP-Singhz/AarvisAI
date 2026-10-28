@@ -110,13 +110,13 @@ export function createGoogle({ projectRoot, port }) {
     return result
   }
 
-  async function listEvents(timeMin, timeMax) {
+  async function listEvents(timeMin, timeMax, maxResults = 15) {
     const params = new URLSearchParams({
       timeMin,
       timeMax,
       singleEvents: 'true',
       orderBy: 'startTime',
-      maxResults: '15',
+      maxResults: String(maxResults),
     })
     const result = await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`)
     return (result.items ?? []).map((event) => ({

@@ -446,6 +446,25 @@ body { background: #040b12; }
 .voice-listening .rx-core, .voice-speaking .rx-core { animation-duration: 1.1s; }
 .voice-processing .rx-spin { animation-duration: 4s; }
 
+.jv-enable { margin-left: auto; padding: 2px 8px; border: 1px solid var(--amber); color: var(--amber); background: rgba(255,180,84,.08); font-family: var(--mono); font-size: 8px; letter-spacing: .08em; cursor: pointer; }
+.jv-enable:hover { background: rgba(255,180,84,.2); }
+
+.week-panel { margin-top: 15px; }
+.week-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.week-day { display: grid; align-content: start; gap: 6px; min-height: 120px; padding: 9px; border: 1px solid rgba(102,228,220,.14); background: rgba(5,22,32,.55); }
+.week-day.is-today { border-color: rgba(102,228,220,.6); background: rgba(14,60,70,.5); box-shadow: 0 0 18px rgba(102,228,220,.12); }
+.week-day-head { display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 6px; border-bottom: 1px solid rgba(102,228,220,.14); color: #6fb7b8; font-family: var(--mono); font-size: 8px; letter-spacing: .16em; }
+.week-day-head strong { color: #e3fffc; font-family: var(--hud); font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.week-day.is-today .week-day-head strong { color: var(--amber); text-shadow: 0 0 12px rgba(255,180,84,.5); }
+.week-empty { color: #5d7a84; font-size: 9px; }
+.week-event { display: grid; gap: 2px; padding: 5px 6px; border-left: 2px solid var(--cyan); background: rgba(102,228,220,.07); }
+.week-event time { color: var(--cyan); font-family: var(--mono); font-size: 8px; letter-spacing: .08em; }
+.week-event span { color: #d3e6e8; font-size: 10px; line-height: 1.3; overflow-wrap: anywhere; }
+
+@media (max-width: 980px) {
+  .week-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+}
+
 @keyframes rx-rot { to { transform: rotate(360deg); } }
 @keyframes rx-pulse { 0%, 100% { opacity: .85; transform: scale(1); } 50% { opacity: 1; transform: scale(1.1); } }
 @keyframes jv-sweep { to { transform: translateY(calc(100% + 420px)); } }

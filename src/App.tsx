@@ -63,6 +63,11 @@ function loadVoiceModel() {
   return voiceModelPromise
 }
 
+type WeekEvent = { id: string; title: string; start: string; end: string; allDay: boolean }
+
+const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+const eventDate = (event: WeekEvent) => new Date(event.allDay ? `${event.start}T00:00:00` : event.start)
+
 function ArcReactor() {
   const ticks = Array.from({ length: 72 }, (_, index) => index)
   const triangle = '200,128 262,236 138,236'
@@ -181,13 +186,58 @@ function App() {
     busyRef.current = voiceState !== 'idle' || speechStatus !== 'ready'
   })
 
+  const [micState, setMicState] = useState<'unknown' | 'granted' | 'prompt' | 'denied'>('unknown')
+  const [micArmed, setMicArmed] = useState(false)
+  const [week, setWeek] = useState<WeekEvent[] | null>(null)
+  const [weekError, setWeekError] = useState('')
+
   useEffect(() => {
-    if (!wakeOn || voiceState === 'listening') return
+    if (!google.connected || !cliToken) return
+    let cancelled = false
+    const load = () => {
+      bridge<{ events: WeekEvent[] }>('/api/google/week').then(
+        (result) => { if (!cancelled) { setWeek(result.events); setWeekError('') } },
+        (error: unknown) => { if (!cancelled) setWeekError(error instanceof Error ? error.message : 'Could not load your week.') },
+      )
+    }
+    load()
+    const timer = window.setInterval(load, 5 * 60_000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [google.connected, cliToken])
+
+  useEffect(() => {
+    let status: PermissionStatus | undefined
+    navigator.permissions?.query({ name: 'microphone' as PermissionName }).then((result) => {
+      status = result
+      setMicState(result.state)
+      result.onchange = () => setMicState(result.state)
+    }).catch(() => undefined)
+    return () => { if (status) status.onchange = null }
+  }, [])
+
+  async function enableMicrophone() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream.getTracks().forEach((track) => track.stop())
+      setMicState('granted')
+      setMicArmed(true)
+      showNotice('Microphone enabled. Your browser will remember this.')
+    } catch {
+      setMicState('denied')
+      showNotice('Microphone access was blocked. Allow it in your browser’s site settings, then tap Enable again.')
+    }
+  }
+
+  useEffect(() => {
+    // Only listen in the background once access is already granted, so opening the app never triggers a prompt.
+    if (!wakeOn || voiceState === 'listening' || (micState !== 'granted' && !micArmed)) return
     const speechWindow = window as SpeechRecognitionWindow
     const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition
     if (!Recognition) return
     let active = true
     let armed = false
+    let startedAt = 0
+    let quickEnds = 0
     const wake = /\b(?:hey|hay|hi|okay|ok)?[\s,]*(?:aarvis|arvis|jarvis|harvis|alvis|ar vis|aar vis|service)\b[\s,.!?]*/i
     const recognition = new Recognition()
     recognition.lang = 'en-US'
@@ -224,22 +274,32 @@ function App() {
     }
     recognition.onend = () => {
       if (!active) return
+      quickEnds = Date.now() - startedAt < 1500 ? quickEnds + 1 : 0
+      if (quickEnds >= 4) {
+        active = false
+        setWakeOn(false)
+        showNotice('Wake word paused because the browser keeps interrupting it. Tap the toggle to retry.')
+        return
+      }
       window.setTimeout(() => {
         if (!active) return
+        startedAt = Date.now()
         try { recognition.start() } catch { /* already started */ }
       }, 300)
     }
+    startedAt = Date.now()
     try { recognition.start() } catch { /* ignore */ }
     return () => {
       active = false
       recognition.onend = null
       try { recognition.stop() } catch { /* ignore */ }
     }
-  }, [wakeOn, voiceState === 'listening'])
+  }, [wakeOn, voiceState === 'listening', micState, micArmed])
 
   function toggleWake() {
     const next = !wakeOn
     setWakeOn(next)
+    if (next) setMicArmed(true)
     try { localStorage.setItem('aarvis.wake.v1', next ? '1' : '0') } catch { /* ignore */ }
     showNotice(next ? 'Wake word on. Say "Hey Aarvis" followed by your request.' : 'Wake word off.')
   }
@@ -1051,6 +1111,12 @@ function App() {
                   <li><i className={`jv-led${google.connected ? ' on' : ''}`} /> CALENDAR · MAIL <b>{google.connected ? 'LINKED' : 'NOT LINKED'}</b></li>
                   <li><i className={`jv-led${spotify.connected ? ' on' : ''}`} /> SPOTIFY <b>{spotify.connected ? 'LINKED' : 'NOT LINKED'}</b></li>
                   <li><i className={`jv-led${wakeOn ? ' on' : ''}`} /> WAKE WORD <b>{wakeOn ? 'ARMED' : 'OFF'}</b></li>
+                  <li>
+                    <i className={`jv-led${micState === 'granted' ? ' on' : ''}`} /> MICROPHONE
+                    {micState === 'granted'
+                      ? <b>ENABLED</b>
+                      : <button type="button" className="jv-enable" onClick={() => void enableMicrophone()}>{micState === 'denied' ? 'BLOCKED · RETRY' : 'ENABLE'}</button>}
+                  </li>
                 </ul>
               </div>
               <div className="jv-panel">
@@ -1108,6 +1174,43 @@ function App() {
               <p>No automatic playback. Ask for calm music when you want it—even for five minutes.</p>
               <span className="music-manual-label"><span className="manual-dot" /> NEVER AUTO-STARTS</span>
             </article>
+          </section>
+
+          <section className="panel week-panel" id="week" aria-label="This week">
+            <div className="panel-header">
+              <div>
+                <p className="eyebrow">GOOGLE CALENDAR</p>
+                <h2>This week</h2>
+              </div>
+              <span className="panel-date">{!google.connected ? 'NOT CONNECTED' : weekError ? 'UNAVAILABLE' : week ? `${week.length} EVENT${week.length === 1 ? '' : 'S'}` : 'LOADING'}</span>
+            </div>
+            {!google.connected && <p className="panel-description">Connect Google under Connections to see your week here.</p>}
+            {weekError && <p className="storage-message">{weekError}</p>}
+            {google.connected && week && (
+              <div className="week-grid">
+                {Array.from({ length: 7 }, (_, index) => {
+                  const day = new Date(now)
+                  day.setHours(0, 0, 0, 0)
+                  day.setDate(day.getDate() + index)
+                  const events = week.filter((event) => dayKey(eventDate(event)) === dayKey(day))
+                  return (
+                    <div key={index} className={`week-day${index === 0 ? ' is-today' : ''}`}>
+                      <div className="week-day-head">
+                        <span>{day.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase()}</span>
+                        <strong>{day.getDate()}</strong>
+                      </div>
+                      {events.length === 0 && <span className="week-empty">Clear</span>}
+                      {events.map((event) => (
+                        <div key={event.id} className="week-event">
+                          <time>{event.allDay ? 'ALL DAY' : eventDate(event).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</time>
+                          <span>{event.title}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </section>
 
           <div className="content-grid">

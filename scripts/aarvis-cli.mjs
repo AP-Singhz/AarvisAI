@@ -305,6 +305,22 @@ async function siriAnswer(text) {
   if (/\b(calendar|schedule|agenda|appointments?|events?)\b|\bwhat'?s (on|up)\b/i.test(t)) {
     if (!google.status().connected) return 'Google is not connected, Master.'
     const tomorrow = /tomorrow/i.test(t)
+    if (/\bweek\b/i.test(t)) {
+      const from = new Date()
+      from.setHours(0, 0, 0, 0)
+      const to = new Date(from)
+      to.setDate(to.getDate() + 7)
+      const all = await google.listEvents(from.toISOString(), to.toISOString(), 60)
+      if (!all.length) return 'Your week is clear, Master.'
+      const clock = (iso) => new Date(iso).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }).replace(/\./g, '').replace(/\s+/g, ' ')
+      const byDay = new Map()
+      for (const e of all) {
+        const d = new Date(e.allDay ? `${e.start}T00:00:00` : e.start)
+        const label = d.toLocaleDateString('en-US', { weekday: 'long' })
+        byDay.set(label, [...(byDay.get(label) ?? []), e.allDay ? `${e.title} all day` : `${e.title} at ${clock(e.start)}`])
+      }
+      return `This week: ${[...byDay].map(([day, items]) => `${day}, ${items.join(' and ')}`).join('. ')}.`
+    }
     const start = new Date()
     start.setHours(0, 0, 0, 0)
     if (tomorrow) start.setDate(start.getDate() + 1)
@@ -351,6 +367,14 @@ async function handleGoogleRoute(request, response, origin) {
   }
   if (request.method === 'POST' && url === '/api/google/start') {
     sendJson(response, 200, { url: google.startAuth() }, origin)
+    return true
+  }
+  if (request.method === 'GET' && url === '/api/google/week') {
+    const start = new Date()
+    start.setHours(0, 0, 0, 0)
+    const end = new Date(start)
+    end.setDate(end.getDate() + 7)
+    sendJson(response, 200, { events: await google.listEvents(start.toISOString(), end.toISOString(), 60) }, origin)
     return true
   }
   if (request.method === 'GET' && url === '/api/google/briefing') {

@@ -113,6 +113,79 @@ function App() {
   const speechAudioRef = useRef<HTMLAudioElement | null>(null)
   const speechObjectUrlRef = useRef<string | null>(null)
   const speechRequestRef = useRef(0)
+  const [wakeOn, setWakeOn] = useState(() => {
+    try { return localStorage.getItem('aarvis.wake.v1') === '1' } catch { return false }
+  })
+  const commandHandlerRef = useRef<(text: string) => void>(() => undefined)
+  const busyRef = useRef(false)
+
+  useEffect(() => {
+    commandHandlerRef.current = (text) => { void handleVoiceCommand(text) }
+    busyRef.current = voiceState !== 'idle' || speechStatus !== 'ready'
+  })
+
+  useEffect(() => {
+    if (!wakeOn || voiceState === 'listening') return
+    const speechWindow = window as SpeechRecognitionWindow
+    const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition
+    if (!Recognition) return
+    let active = true
+    let armed = false
+    const wake = /\b(?:hey|hay|hi|okay|ok)?[\s,]*(?:aarvis|arvis|jarvis|harvis|alvis|ar vis|aar vis|service)\b[\s,.!?]*/i
+    const recognition = new Recognition()
+    recognition.lang = 'en-US'
+    recognition.continuous = true
+    recognition.interimResults = false
+    recognition.onresult = (event) => {
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const text = event.results[i]?.[0]?.transcript?.trim()
+        if (!text || busyRef.current) continue
+        const match = wake.exec(text)
+        if (match) {
+          const command = text.slice(match.index + match[0].length).trim()
+          if (command) {
+            setTranscript(command)
+            commandHandlerRef.current(command)
+          } else {
+            armed = true
+            showNotice('Yes, Master?')
+          }
+        } else if (armed) {
+          armed = false
+          setVoiceState('processing')
+          setTranscript(text)
+          commandHandlerRef.current(text)
+        }
+      }
+    }
+    recognition.onerror = (event) => {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        active = false
+        setWakeOn(false)
+        showNotice('Microphone access was denied. Allow it in your browser settings to use "Hey Aarvis".')
+      }
+    }
+    recognition.onend = () => {
+      if (!active) return
+      window.setTimeout(() => {
+        if (!active) return
+        try { recognition.start() } catch { /* already started */ }
+      }, 300)
+    }
+    try { recognition.start() } catch { /* ignore */ }
+    return () => {
+      active = false
+      recognition.onend = null
+      try { recognition.stop() } catch { /* ignore */ }
+    }
+  }, [wakeOn, voiceState === 'listening'])
+
+  function toggleWake() {
+    const next = !wakeOn
+    setWakeOn(next)
+    try { localStorage.setItem('aarvis.wake.v1', next ? '1' : '0') } catch { /* ignore */ }
+    showNotice(next ? 'Wake word on. Say "Hey Aarvis" followed by your request.' : 'Wake word off.')
+  }
 
   useEffect(() => {
     try {
@@ -745,6 +818,14 @@ function App() {
                 >
                   <span className="voice-button-icon">{voiceState === 'listening' ? '■' : '◖'}</span>
                   {voiceState === 'listening' ? 'Stop listening' : 'Tap to talk'}
+                </button>
+                <button
+                  className={`voice-test-button${wakeOn ? ' is-on' : ''}`}
+                  type="button"
+                  onClick={toggleWake}
+                  aria-pressed={wakeOn}
+                >
+                  {wakeOn ? 'Hey Aarvis: ON' : 'Hey Aarvis: OFF'}
                 </button>
                 <button
                   className="voice-test-button"

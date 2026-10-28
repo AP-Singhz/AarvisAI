@@ -63,7 +63,7 @@ Scopes are Calendar events, Gmail read-only, and Gmail compose. Calendar events 
 
 ## Desktop shortcut
 
-Run `powershell -ExecutionPolicy Bypass -File scripts\install-shortcuts.ps1` once. It puts **Aarvis** and **Stop Aarvis** on your Desktop. **Aarvis** starts Ollama and the Aarvis server in the background if they are not running, then opens the dashboard in its own Chrome app window (no tabs or terminal). Closing the window leaves the server running so Siri and the phone keep working; use **Stop Aarvis** to shut it down. Server logs go to `.aarvis/server.log`. Chrome is used instead of Electron so the browser wake word and microphone permission keep working.
+Run `powershell -ExecutionPolicy Bypass -File scripts\install-shortcuts.ps1` once. It puts **Aarvis AI** and **Stop Aarvis AI** on your Desktop. **Aarvis AI** starts Ollama and the Aarvis server in the background if they are not running, then opens the dashboard in its own Chrome app window (no tabs or terminal). Closing the window leaves the server running so Siri and the phone keep working; use **Stop Aarvis** to shut it down. Server logs go to `.aarvis/server.log`. Chrome is used instead of Electron so the browser wake word and microphone permission keep working.
 
 ## Sleep
 

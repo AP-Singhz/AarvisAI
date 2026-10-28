@@ -1021,7 +1021,7 @@ function App() {
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <a className="brand" href="#" aria-label="Aarvis home">
+        <a className="brand" href="#" aria-label="Aarvis AI home">
           <span className="brand-mark">A</span>
           <span className="brand-name">AARVIS<span>AI</span></span>
         </a>

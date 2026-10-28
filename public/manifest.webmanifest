@@ -1,6 +1,6 @@
 {
   "name": "Aarvis AI",
-  "short_name": "Aarvis",
+  "short_name": "Aarvis AI",
   "description": "Your personal JARVIS command center.",
   "start_url": "/",
   "display": "standalone",

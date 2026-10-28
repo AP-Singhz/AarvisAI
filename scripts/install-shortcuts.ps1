@@ -49,5 +49,5 @@ function New-Shortcut($name, $script, $description) {
   Write-Output "Created $name on the Desktop"
 }
 
-New-Shortcut 'Aarvis' 'launch.vbs' 'Start Aarvis and open it in its own window'
-New-Shortcut 'Stop Aarvis' 'stop.vbs' 'Stop the Aarvis server'
+New-Shortcut 'Aarvis AI' 'launch.vbs' 'Start Aarvis AI and open it in its own window'
+New-Shortcut 'Stop Aarvis AI' 'stop.vbs' 'Stop the Aarvis AI server'

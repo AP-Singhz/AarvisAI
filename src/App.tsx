@@ -299,6 +299,15 @@ function App() {
     }
   }, [wakeOn, voiceState === 'listening', micState, micArmed])
 
+  useEffect(() => {
+    // Shortcut links can add ?listen=1 to start listening on open; iOS may still require a tap.
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('listen') !== '1') return
+    window.history.replaceState(null, '', window.location.pathname)
+    const timer = window.setTimeout(() => startVoice(), 700)
+    return () => window.clearTimeout(timer)
+  }, [])
+
   function toggleWake() {
     if (wakeOn && micState !== 'granted' && !micArmed) {
       void enableMicrophone()

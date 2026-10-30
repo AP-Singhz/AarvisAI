@@ -94,9 +94,6 @@ const keys = {
   gemini: () => db.secrets.get('gemini') || process.env.GEMINI_API_KEY || '',
   tavily: () => db.secrets.get('tavily') || process.env.TAVILY_API_KEY || '',
   geminiModels: () => [...new Set([process.env.AARVIS_GEMINI_MODEL || 'gemini-3.6-flash', process.env.AARVIS_GEMINI_FALLBACK || 'gemini-3.5-flash', 'gemini-3.1-flash-lite'])],
-  muse: () => db.secrets.get('metaApiKey') || process.env.MODEL_API_KEY || '',
-  // Contributor mode is ~12x cheaper but lets Meta train on what Aarvis sends; Standard keeps it private.
-  museModel: () => process.env.AARVIS_MUSE_MODEL || (db.kv.get('muse:mode') === 'contributor' ? 'muse-spark-1.3-contributor' : 'muse-spark-1.3'),
 }
 const twilioClient = createTwilio(() => ({
   sid: db.secrets.get('twilioSid') || process.env.TWILIO_ACCOUNT_SID,
@@ -493,7 +490,9 @@ async function handleSpotifyRoute(request, response, origin) {
     return true
   }
   if (request.method === 'POST' && url === '/api/spotify/start') {
-    sendJson(response, 200, { url: spotify.startAuth() }, origin)
+    // The iPhone can't reach this PC's loopback address, so sign-ins started over the tailnet come back over HTTPS.
+    const tailnet = typeof origin === 'string' && /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/.test(origin) ? origin : ''
+    sendJson(response, 200, { url: spotify.startAuth(tailnet ? { redirect: `${tailnet}/auth/spotify/callback`, returnTo: tailnet } : undefined) }, origin)
     return true
   }
   if (request.method === 'GET' && url === '/api/spotify/web-token') {
@@ -556,9 +555,9 @@ function handleSpotifyCallback(request, response) {
   const params = new URL(request.url, 'http://127.0.0.1').searchParams
   const code = params.get('code')
   const state = params.get('state')
-  const finish = (message, ok) => {
+  const finish = (message, ok, returnTo = 'http://localhost:5173') => {
     response.writeHead(ok ? 302 : 400, ok
-      ? { Location: 'http://localhost:5173/?spotify=connected', 'Cache-Control': 'no-store' }
+      ? { Location: `${returnTo}/?spotify=connected`, 'Cache-Control': 'no-store' }
       : { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
     response.end(ok ? undefined : message)
   }
@@ -567,7 +566,7 @@ function handleSpotifyCallback(request, response) {
     return
   }
   spotify.finishAuth(code, state).then(
-    () => finish('', true),
+    (returnTo) => finish('', true, returnTo),
     (error) => finish(error instanceof Error ? error.message : 'Spotify sign-in failed.', false),
   )
 }
@@ -676,7 +675,6 @@ const keyStatus = () => ({
   gemini: Boolean(keys.gemini()),
   geminiModel: keys.geminiModels()[0],
   tavily: Boolean(keys.tavily()),
-  muse: { configured: Boolean(keys.muse()), model: keys.museModel(), mode: db.kv.get('muse:mode') === 'contributor' ? 'contributor' : 'standard' },
   twilio: twilio.status(),
   instagram: instagram.status(),
   publicUrl: publicUrl(),
@@ -750,7 +748,6 @@ async function handleAgentRoute(request, response, origin) {
         db.kv.set(`presence:${user.id}`, null)
       }
       if (patch.thinking !== undefined && !['auto', 'fast', 'deep'].includes(patch.thinking)) throw new Error('Thinking must be auto, fast or deep.')
-      if (patch.museRole !== undefined && !['deep', 'primary', 'backup', 'off'].includes(patch.museRole)) throw new Error('Muse role must be deep, primary, backup or off.')
       sendJson(response, 200, { settings: db.settings.update(user.id, patch) }, origin)
       return true
     }
@@ -767,7 +764,7 @@ async function handleAgentRoute(request, response, origin) {
       return true
     case 'POST /api/keys': {
       ownerOnly(user)
-      const fields = { gemini: 'gemini', tavily: 'tavily', metaApiKey: 'metaApiKey', twilioSid: 'twilioSid', twilioToken: 'twilioToken', twilioFrom: 'twilioFrom', publicUrl: 'publicUrl', instagramToken: 'instagramToken', metaAppSecret: 'metaAppSecret' }
+      const fields = { gemini: 'gemini', tavily: 'tavily', twilioSid: 'twilioSid', twilioToken: 'twilioToken', twilioFrom: 'twilioFrom', publicUrl: 'publicUrl', instagramToken: 'instagramToken', metaAppSecret: 'metaAppSecret' }
       for (const [field, name] of Object.entries(fields)) {
         if (typeof body[field] !== 'string') continue
         const value = body[field].trim()
@@ -775,13 +772,8 @@ async function handleAgentRoute(request, response, origin) {
         if (field === 'publicUrl' && value && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(value.replace(/\/+$/, ''))) throw new Error('Public URL must look like https://your-pc.tailnet.ts.net')
         if (field === 'twilioFrom' && value && !normalizePhone(value)) throw new Error('Twilio number must include the country code, e.g. +14165550123.')
         if (field === 'metaAppSecret' && value && !/^[a-f0-9]{32}$/i.test(value)) throw new Error('The Meta app secret is a 32-character code from App settings → Basic.')
-        if (field === 'metaApiKey') db.kv.set('muse:lastError', null)
         db.secrets.set(name, field === 'twilioFrom' && value ? normalizePhone(value) : value)
         if (field === 'instagramToken') { db.kv.set('instagram:me', null); db.kv.set('instagram:tokenExpires', value ? Date.now() + 50 * 86_400_000 : 0) }
-      }
-      if (body.museMode !== undefined) {
-        if (!['standard', 'contributor'].includes(body.museMode)) throw new Error('Muse mode must be standard or contributor.')
-        db.kv.set('muse:mode', body.museMode)
       }
       if (db.secrets.get('instagramToken') && !db.secrets.get('instagramVerifyToken')) db.secrets.set('instagramVerifyToken', randomUUID().replace(/-/g, ''))
       sendJson(response, 200, keyStatus(), origin)
@@ -847,11 +839,6 @@ async function handleAgentRoute(request, response, origin) {
       const presence = db.kv.get(`presence:${user.id}`)
       sendJson(response, 200, {
         gemini: { ready: Boolean(keys.gemini()), detail: keys.geminiModels()[0] },
-        muse: (() => {
-          const problem = db.kv.get('muse:lastError')
-          const blocked = problem && [401, 402, 403].includes(problem.status)
-          return { ready: Boolean(keys.muse()) && !blocked, detail: !keys.muse() ? '' : blocked ? (problem.status === 402 ? 'Add billing at dev.meta.ai/billing' : 'Key rejected') : `${keys.museModel()} · ${settings.museRole ?? 'deep'}` }
-        })(),
         google: { ready: google.status().connected, detail: google.status().connected ? 'Gmail + Calendar' : '' },
         spotify: { ready: spotify.status().connected },
         maps: { ready: googlePlatform.status().configured },

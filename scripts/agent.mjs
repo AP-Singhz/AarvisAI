@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { runGemini, runOllama, runMuse, ModelError } from './llm.mjs'
+import { runGemini, runOllama, ModelError } from './llm.mjs'
 import { webSearch, fetchPage } from './web-search.mjs'
 
 // The Aarvis agent: one command box, any service. The model decides which tools to call (web, weather, calendar,
@@ -512,24 +512,6 @@ export function createAgent(deps) {
       const reasoning = []
       // Retrying after a tool already changed something (an event, a task, a call) could repeat it, so stop instead.
       const canRetry = () => actionsTaken.length === 0
-      const museKey = keys.muse?.() || ''
-      const museRole = settings.museRole ?? 'deep'
-      const tryMuse = async () => {
-        try {
-          result = await runMuse({ apiKey: museKey, model: keys.museModel(), system, tools, execute, effort: thinking === 'high' ? 'high' : 'low', input: freshInput })
-          db.kv.set('muse:lastError', null)
-        } catch (error) {
-          failure = error
-          if (!(error instanceof ModelError)) throw error
-          // Shown on the Connections widget so a billing or key problem doesn't hide behind the Gemini fallback.
-          db.kv.set('muse:lastError', { message: error.message.slice(0, 200), status: error.status, at: Date.now() })
-        }
-      }
-      let museTried = false
-      if (museKey && (museRole === 'primary' || (museRole === 'deep' && thinking === 'high'))) {
-        museTried = true
-        await tryMuse()
-      }
       if (geminiKey && !result && canRetry()) {
         for (const model of keys.geminiModels()) {
           for (const continuing of fresh ? [false] : [true, false]) {
@@ -546,7 +528,6 @@ export function createAgent(deps) {
           if (result || !canRetry()) break
         }
       }
-      if (!result && museKey && !museTried && museRole !== 'off' && canRetry()) await tryMuse()
       if (!result && ollama && canRetry()) {
         try {
           const history = db.messages.recent(user.id, 6).map((message) => ({ role: message.role, content: message.content }))

@@ -32,7 +32,7 @@ const ring: [string, string][] = [
 ]
 
 const systemNames: [keyof Connections, string][] = [
-  ['gemini', 'GEMINI'], ['muse', 'MUSE'], ['google', 'GMAIL · CAL'], ['spotify', 'SPOTIFY'],
+  ['gemini', 'GEMINI'], ['google', 'GMAIL · CAL'], ['spotify', 'SPOTIFY'],
   ['maps', 'TRAFFIC'], ['tavily', 'WEB'], ['twilio', 'CALLS · SMS'], ['instagram', 'INSTAGRAM'],
   ['location', 'LOCATION'], ['push', 'PHONE ALERTS'],
 ]
@@ -288,7 +288,7 @@ export function JarvisHud({ token, name, context, weatherError, events, tasks, v
               {systemNames.map(([key, label]) => (
                 <li key={key} title={connections?.[key]?.detail || ''}>
                   <i className={connections?.[key]?.ready ? 'on' : ''} />{label}
-                  <b>{!connections ? '··' : connections[key]?.ready ? 'ONLINE' : 'SETUP'}</b>
+                  <b className={connections?.[key]?.off ? 'off' : ''}>{!connections ? '··' : connections[key]?.ready ? 'ONLINE' : connections[key]?.off ? 'OFF' : 'SETUP'}</b>
                 </li>
               ))}
             </ul>

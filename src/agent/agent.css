@@ -214,3 +214,6 @@
   .cc-reactor { width: 60px; height: 60px; flex-basis: 60px; }
   .cc-hud-ring { left: 50%; }
 }
+
+.cc-conn li.off { opacity: .55; }
+

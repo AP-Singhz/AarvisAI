@@ -93,53 +93,6 @@ export async function runGemini({ apiKey, model, system, input, tools, execute, 
   throw new ModelError('The agent used too many steps without finishing. Try a more specific request.')
 }
 
-// Meta Model API (Muse) speaks the OpenAI Chat Completions protocol, so this runner works for any compatible endpoint.
-export async function runMuse({ apiKey, baseUrl = 'https://api.meta.ai/v1', model, system, input, history = [], tools, execute, maxSteps = 12, fetcher = fetch, onTool, effort = 'high', timeoutMs = 150_000 }) {
-  const messages = [{ role: 'developer', content: system }, ...history, { role: 'user', content: input }]
-  const declarations = tools.map((tool) => ({ type: 'function', function: tool }))
-  const offered = new Set(tools.map((tool) => tool.name))
-  const calls = []
-  const reasoning = []
-  for (let step = 0; step < maxSteps; step += 1) {
-    let response
-    try {
-      response = await fetcher(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(timeoutMs),
-        body: JSON.stringify({ model, messages, tools: declarations, reasoning_effort: effort }),
-      })
-    } catch (error) {
-      const timedOut = error?.name === 'TimeoutError'
-      throw new ModelError(timedOut ? `Muse took longer than ${Math.round(timeoutMs / 1000)}s.` : `Could not reach Muse: ${error instanceof Error ? error.message : 'network error'}`, { retryable: true })
-    }
-    const result = await response.json().catch(() => ({}))
-    if (!response.ok) {
-      const message = result?.error?.message ?? (typeof result?.error === 'string' ? result.error : `Muse returned HTTP ${response.status}.`)
-      throw new ModelError(message, { status: response.status, retryable: response.status === 429 || response.status >= 500 })
-    }
-    const message = result.choices?.[0]?.message ?? {}
-    const thought = [message.reasoning_content, message.reasoning, message.reasoning_summary].find((value) => typeof value === 'string' && value.trim())
-    if (thought) reasoning.push(thought.trim())
-    const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : []
-    if (!toolCalls.length) {
-      return { text: String(message.content ?? '').trim(), interactionId: null, calls, reasoning, provider: 'muse', model }
-    }
-    // The API rejects history that omits the assistant's tool_calls, so replay the message exactly.
-    messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: toolCalls })
-    for (const call of toolCalls) {
-      const name = call.function?.name
-      let args = call.function?.arguments ?? {}
-      if (typeof args === 'string') { try { args = JSON.parse(args || '{}') } catch { args = {} } }
-      onTool?.(name, args)
-      const outcome = offered.has(name) ? await execute(name, args) : { error: `Tool ${name} is not available for this request.` }
-      calls.push({ name, args, ok: !outcome?.error })
-      messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(outcome ?? {}) })
-    }
-  }
-  throw new ModelError('The agent used too many steps without finishing. Try a more specific request.')
-}
-
 export async function runOllama({ url, model, system, input, history = [], tools, execute, maxSteps = 6, fetcher = fetch, onTool }) {
   const messages = [{ role: 'system', content: system }, ...history, { role: 'user', content: input }]
   const declarations = tools.map((tool) => ({ type: 'function', function: tool }))

@@ -8,10 +8,10 @@ export type AgentSettings = {
   displayName: string; persona: string; phoneNumber: string; timeZone: string; widgets: string[]; alertRules: string
   watchGmail: boolean; eventAlertMinutes: number; callForEvents: boolean; callForBookings: boolean
   morningBriefing: string; briefingEnabled: boolean
-  confirmSends: boolean; thinking: 'auto' | 'fast' | 'deep'; museRole: 'deep' | 'primary' | 'backup' | 'off'; homeAddress: string; leaveAlerts: boolean; shareLocation: boolean; watchInstagram: boolean
+  confirmSends: boolean; thinking: 'auto' | 'fast' | 'deep'; homeAddress: string; leaveAlerts: boolean; shareLocation: boolean; watchInstagram: boolean
 }
 export type KeyStatus = {
-  gemini: boolean; geminiModel: string; tavily: boolean; muse?: { configured: boolean; model: string; mode: 'standard' | 'contributor' }; twilio: { configured: boolean; linked?: boolean; from: string }
+  gemini: boolean; geminiModel: string; tavily: boolean; twilio: { configured: boolean; linked?: boolean; from: string }
   instagram: { configured: boolean; webhooks: boolean }; publicUrl: string
   webhooks: { twilioSms: string; instagram: string } | null; vault: string; ollama: string
 }
@@ -30,8 +30,8 @@ export type Trip = {
   error?: string; from: string; to: string; event: { title: string; start: string } | null
   driveMinutes: number; distanceKm: number; via: string; leaveBy: string | null; leaveInMinutes: number | null; mapsUrl: string
 }
-export type Connection = { ready: boolean; detail?: string }
-export type Connections = Record<'gemini' | 'muse' | 'google' | 'spotify' | 'maps' | 'tavily' | 'twilio' | 'instagram' | 'webhooks' | 'location' | 'push', Connection>
+export type Connection = { ready: boolean; detail?: string; off?: boolean }
+export type Connections = Record<'gemini' | 'google' | 'spotify' | 'maps' | 'tavily' | 'twilio' | 'instagram' | 'webhooks' | 'location' | 'push', Connection>
 
 const userKey = 'aarvis.user.v1'
 

@@ -7,7 +7,7 @@ export type Where = 'phone' | 'pc'
 export type Now = {
   active: boolean
   isPlaying: boolean
-  track?: { name: string; artists: string; album: string; image: string; durationMs: number }
+  track?: { name: string; artists: string; album: string; image: string; durationMs: number; uri?: string }
   progressMs?: number
   shuffle?: boolean
   device?: { id: string; name: string; type: string } | null
@@ -69,14 +69,15 @@ export function useSpotifyPlayer({ api, where, connected, visible, web }: { api:
   useEffect(() => {
     if (!connected || !visible) return
     void refresh()
-    const poll = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, 4000)
+    // Spotify bans apps that poll too fast, so check gently and back way off while it reports a problem.
+    const poll = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, refreshError ? 60_000 : 8000)
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh() }
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       window.clearInterval(poll)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [connected, visible, refresh])
+  }, [connected, visible, refresh, Boolean(refreshError)])
 
   useEffect(() => {
     if (!now?.isPlaying) return
@@ -160,7 +161,8 @@ export function useSpotifyPlayer({ api, where, connected, visible, web }: { api:
 
   return {
     now: source && now?.device?.id === source.id ? now : null,
+    heard: now?.track,
     devices, error, progress, query, setQuery, results, searching, working, target, pending, own, source,
-    refresh, control, shuffle, chooseDevice, search, playTrack,
+    refresh, control, shuffle, chooseDevice, search, playTrack, clearResults: () => setResults(null),
   }
 }

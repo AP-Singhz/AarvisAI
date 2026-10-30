@@ -24,7 +24,7 @@ const suggestions = [
 ]
 const kindIcon: Record<string, string> = { booking: '♫', email: '✉', text: '✆', event: '◷', reminder: '⏰', briefing: '☀', alert: '!', call: '☎', sms: '✆', error: '⚠', instagram: '◎', travel: '➤', sent: '✓' }
 const connectionNames: Record<keyof Connections, string> = {
-  gemini: 'Gemini brain', muse: 'Muse (Meta)', google: 'Gmail + Calendar', spotify: 'Spotify', maps: 'Maps + traffic', tavily: 'Live web search',
+  gemini: 'Gemini brain', google: 'Gmail + Calendar', spotify: 'Spotify', maps: 'Maps + traffic', tavily: 'Live web search',
   twilio: 'Calls + texts', instagram: 'Instagram DMs', webhooks: 'Public webhooks', location: 'Location', push: 'Phone alerts',
 }
 
@@ -115,7 +115,7 @@ export function CommandCenter({ token, location, weather, events, tasks, spotify
     try {
       const wantsMusic = overview?.services.spotify.connected && /\b(play|pause|resume|skip|next|previous|song|track|music|spotify|playlist|album)\b/i.test(prompt)
       const result = await api<ChatReply>('/api/agent/chat', { prompt, location, surface: 'pc', deep: deep || undefined, spotifyDeviceId: wantsMusic ? spotifyDeviceId() : undefined })
-      setLastProvider(`${result.provider === 'gemini' ? `Gemini · ${result.model}` : result.provider === 'muse' ? `Muse · ${result.model}` : `Local · ${result.model}`}${result.thinking === 'high' ? ' · deep thinking' : ''}`)
+      setLastProvider(`${result.provider === 'gemini' ? `Gemini · ${result.model}` : `Local · ${result.model}`}${result.thinking === 'high' ? ' · deep thinking' : ''}`)
       setMessages((current) => [...current, { id: -Date.now() - 1, role: 'assistant', content: result.reply, tools: result.tools, reasoning: result.reasoning, createdAt: new Date().toISOString() }])
       if (result.pending) setOverview((current) => current && { ...current, pending: result.pending ?? [] })
       onReply?.(result)
@@ -450,7 +450,7 @@ export function CommandCenter({ token, location, weather, events, tasks, spotify
                 {!connections ? <p className="cc-muted">Checking…</p> : (
                   <ul className="cc-conn">
                     {(Object.keys(connectionNames) as (keyof Connections)[]).map((key) => (
-                      <li key={key} className={connections[key]?.ready ? 'on' : ''} title={connections[key]?.detail || ''}>
+                      <li key={key} className={connections[key]?.ready ? 'on' : connections[key]?.off ? 'off' : ''} title={connections[key]?.detail || ''}>
                         <span className="cc-dot" /><span className="cc-conn-text">{connectionNames[key]}{!connections[key]?.ready && connections[key]?.detail && <small>{connections[key]?.detail}</small>}</span>
                       </li>
                     ))}

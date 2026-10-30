@@ -71,6 +71,8 @@
 .hud-systems li i { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--amb); opacity: .7; }
 .hud-systems li i.on { background: var(--c); opacity: 1; box-shadow: 0 0 8px 1px rgba(102,228,220,.8); }
 .hud-systems li:has(i.on) b { color: var(--c); }
+.hud-systems li b.off { color: #5f7a80; }
+.hud-systems li:has(b.off) i { background: #3d5257; opacity: 1; }
 
 .hud-center { display: grid; justify-items: center; gap: 10px; }
 .hud-core-wrap { --size: min(42vh, 24vw, 420px); position: relative; width: calc(var(--size) + 120px); height: calc(var(--size) + 120px); display: grid; place-items: center; }

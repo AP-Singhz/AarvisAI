@@ -9,7 +9,6 @@ import { seal, unseal, isSealed, createVault } from './vault.mjs'
 import { createInstagram } from './instagram.mjs'
 import { createTravel, distanceMeters, mapsLink } from './travel.mjs'
 import { needsDeepThinking } from './agent.mjs'
-import { runMuse } from './llm.mjs'
 
 process.env.AARVIS_MASTER_KEY = randomBytes(32).toString('hex')
 
@@ -141,28 +140,3 @@ test('distances, map links and thinking depth', () => {
   assert.equal(needsDeepThinking("what's the weather"), false)
 })
 
-test('Muse runs the OpenAI-style tool loop and replays tool calls correctly', async () => {
-  const bodies = []
-  const fetcher = async (url, init) => {
-    assert.equal(url, 'https://api.meta.ai/v1/chat/completions')
-    assert.equal(init.headers.Authorization, 'Bearer LLM_test')
-    const body = JSON.parse(init.body)
-    bodies.push(body)
-    const message = bodies.length === 1
-      ? { role: 'assistant', content: null, reasoning_content: 'Check the calendar first.', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'calendar_list_events', arguments: '{"day":"2026-11-06"}' } }] }
-      : { role: 'assistant', content: 'You are free.' }
-    return new Response(JSON.stringify({ choices: [{ message }] }), { status: 200 })
-  }
-  const executed = []
-  const result = await runMuse({ apiKey: 'LLM_test', model: 'muse-spark-1.3', system: 'sys', input: 'free friday?', tools: [{ name: 'calendar_list_events', description: 'x', parameters: { type: 'object', properties: {} } }], execute: async (name, args) => { executed.push([name, args]); return { events: [] } }, fetcher })
-  assert.equal(result.text, 'You are free.')
-  assert.equal(result.provider, 'muse')
-  assert.deepEqual(result.reasoning, ['Check the calendar first.'])
-  assert.deepEqual(executed, [['calendar_list_events', { day: '2026-11-06' }]])
-  assert.equal(bodies[0].reasoning_effort, 'high')
-  assert.equal(bodies[0].messages[0].role, 'developer')
-  const replay = bodies[1].messages
-  assert.equal(replay.at(-2).tool_calls[0].id, 'c1')
-  assert.deepEqual(replay.at(-1), { role: 'tool', tool_call_id: 'c1', content: '{"events":[]}' })
-  await assert.rejects(runMuse({ apiKey: 'k', model: 'm', system: 's', input: 'i', tools: [], execute: async () => ({}), fetcher: async () => new Response('{"error":{"message":"busy"}}', { status: 503 }) }), (error) => error.retryable === true && error.status === 503)
-})

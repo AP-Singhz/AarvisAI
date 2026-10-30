@@ -11,7 +11,7 @@ export function createSpotify({ projectRoot, port, vault = null }) {
   if (existsSync(envPath)) process.loadEnvFile(envPath)
 
   const clientId = process.env.SPOTIFY_CLIENT_ID ?? ''
-  // Spotify only accepts loopback IP literals for http redirect URIs.
+  // Spotify only accepts loopback IP literals for http redirect URIs; the phone signs in through the HTTPS tailnet address.
   const redirectUri = `http://127.0.0.1:${port}/auth/spotify/callback`
   const tokenDir = path.join(projectRoot, '.aarvis')
   const tokenFile = path.join(tokenDir, 'spotify-tokens.json')
@@ -40,15 +40,15 @@ export function createSpotify({ projectRoot, port, vault = null }) {
     return { configured, connected: Boolean(tokens?.refresh_token) }
   }
 
-  function startAuth() {
+  function startAuth({ redirect = redirectUri, returnTo = 'http://localhost:5173' } = {}) {
     if (!configured) throw new Error('Spotify is not configured. Add SPOTIFY_CLIENT_ID to the .env file.')
     const state = randomBytes(24).toString('hex')
     const verifier = randomBytes(48).toString('base64url')
-    pending.set(state, { verifier, expires: Date.now() + 10 * 60_000 })
+    pending.set(state, { verifier, redirect, returnTo, expires: Date.now() + 10 * 60_000 })
     const params = new URLSearchParams({
       client_id: clientId,
       response_type: 'code',
-      redirect_uri: redirectUri,
+      redirect_uri: redirect,
       scope: SCOPES,
       state,
       code_challenge_method: 'S256',
@@ -80,9 +80,10 @@ export function createSpotify({ projectRoot, port, vault = null }) {
     remember(await tokenRequest({
       grant_type: 'authorization_code',
       code,
-      redirect_uri: redirectUri,
+      redirect_uri: entry.redirect,
       code_verifier: entry.verifier,
     }))
+    return entry.returnTo
   }
 
   async function accessToken() {
@@ -101,12 +102,41 @@ export function createSpotify({ projectRoot, port, vault = null }) {
     return { accessToken: accessTokenValue }
   }
 
+  // Every open Aarvis screen polls playback, so reads are shared for a few seconds. Spotify answers floods with a
+  // multi-hour 429 that each extra request extends, so once that happens Aarvis stays quiet until it is lifted.
+  const readCache = new Map()
+  let blockedUntil = 0
+  const readTtlMs = 3000
+
   async function api(route, options = {}) {
+    if (blockedUntil > Date.now()) {
+      const minutes = Math.ceil((blockedUntil - Date.now()) / 60_000)
+      const error = new Error(`Spotify paused Aarvis for too many requests. Search and remote control come back in about ${minutes >= 90 ? `${Math.round(minutes / 60)} hours` : `${minutes} min`}; songs still play in the tile.`)
+      error.status = 429
+      throw error
+    }
+    const isRead = !options.method || options.method === 'GET'
+    if (!isRead) readCache.clear()
+    const cached = isRead ? readCache.get(route) : null
+    if (cached && cached.at + readTtlMs > Date.now()) return cached.promise
+    const promise = request(route, options)
+    if (isRead) {
+      readCache.set(route, { at: Date.now(), promise })
+      promise.catch(() => readCache.delete(route))
+    }
+    return promise
+  }
+
+  async function request(route, options) {
     const response = await fetch(`https://api.spotify.com/v1${route}`, {
       ...options,
       headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' },
     })
     if (response.status === 204) return {}
+    if (response.status === 429) {
+      blockedUntil = Date.now() + Math.max(Number(response.headers.get('retry-after')) || 30, 5) * 1000
+      return api(route, options)
+    }
     const result = await response.json().catch(() => ({}))
     if (!response.ok) {
       const message = result.error?.message ?? `Spotify request failed (${response.status}).`
@@ -333,6 +363,7 @@ export function createSpotify({ projectRoot, port, vault = null }) {
         album: item.album?.name ?? item.show?.name ?? '',
         image: images[1]?.url ?? images[0]?.url ?? '',
         durationMs: item.duration_ms ?? 0,
+        uri: item.uri ?? '',
       },
       progressMs: state.progress_ms ?? 0,
       shuffle: Boolean(state.shuffle_state),

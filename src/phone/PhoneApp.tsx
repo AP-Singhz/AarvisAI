@@ -836,8 +836,8 @@ export default function PhoneApp() {
               <ul>
                 <li><i className={link === 'online' ? 'on' : ''} />Local AI<b>{link === 'online' ? 'Ready' : link === 'ai-off' ? 'Starting' : 'Offline'}</b></li>
                 <li><i className={googleOn ? 'on' : ''} />Google Calendar &amp; Gmail<b>{googleOn ? 'Connected' : 'Connect on PC'}</b></li>
-                <li><i className={spotifyOn ? 'on' : ''} />Spotify<b>{spotifyOn ? 'Connected' : 'Connect on PC'}</b></li>
-                <li><i className={spotifyWeb.deviceId ? 'on' : ''} />In-app music player<b>{spotifyWeb.deviceId ? 'Ready' : spotifyWeb.connecting ? 'Starting' : spotifyWeb.external ? 'Spotify app' : 'Offline'}</b></li>
+                <li><i className={spotifyOn ? 'on' : ''} />Spotify<b>{spotifyOn ? 'Connected' : <button type="button" className="ph-pill" onClick={() => void spotifyWeb.reconnect()}>Connect</button>}</b></li>
+                <li><i className={spotifyOn ? 'on' : ''} />In-app music player<b>{spotifyWeb.deviceId ? 'Full player' : spotifyWeb.connecting ? 'Starting' : spotifyOn ? 'Spotify embed' : 'Offline'}</b></li>
                 <li><i className={environment.context?.weather?.provider === 'Google Weather' ? 'on' : ''} />Google Weather &amp; Maps<b>{environment.context?.weather?.provider === 'Google Weather' ? 'Connected' : 'Not set'}</b></li>
                 <li><i className={environment.context?.source === 'device' ? 'on' : ''} />Location<b>{environment.context?.source === 'device' ? 'This phone' : environment.context?.source === 'home' ? 'Home address' : 'Toronto default'}</b></li>
               </ul>

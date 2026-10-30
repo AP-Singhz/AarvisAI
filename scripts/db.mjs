@@ -50,7 +50,6 @@ export const defaultSettings = {
   briefingEnabled: true,
   confirmSends: true,
   thinking: 'auto',
-  museRole: 'deep',
   homeAddress: '',
   leaveAlerts: true,
   shareLocation: true,

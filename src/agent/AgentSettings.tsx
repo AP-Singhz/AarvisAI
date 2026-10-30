@@ -3,7 +3,7 @@ import type { AgentSettings, KeyStatus, Overview, Profile } from './api'
 
 type Api = <T>(route: string, body?: unknown) => Promise<T>
 type IgSetup = { callbackUrl: string | null; verifyToken: string | null; status: { configured: boolean; webhooks: boolean } }
-const emptyKeys = { gemini: '', tavily: '', metaApiKey: '', twilioSid: '', twilioToken: '', twilioFrom: '', instagramToken: '', metaAppSecret: '' }
+const emptyKeys = { gemini: '', tavily: '', twilioSid: '', twilioToken: '', twilioFrom: '', instagramToken: '', metaAppSecret: '' }
 
 export function AgentSettingsPanel({ api, overview, onChange, onClose, onProfile, onReset }: {
   api: Api
@@ -60,12 +60,6 @@ export function AgentSettingsPanel({ api, overview, onChange, onClose, onProfile
     })
   }
 
-  const saveMuseMode = (mode: string) => void run('muse', async () => {
-    const result = await api<KeyStatus>('/api/keys', { museMode: mode })
-    onChange({ ...overview, keys: result })
-    return mode === 'contributor' ? 'Muse Contributor mode: much cheaper, and Meta may train on what Aarvis sends it.' : 'Muse Standard mode: your data is not used for training.'
-  })
-
   const claimTwilio = () => void run('claim', async () => {
     const result = await api<{ number: string; keys: KeyStatus }>('/api/twilio/claim', {})
     onChange({ ...overview, keys: result.keys })
@@ -120,14 +114,6 @@ export function AgentSettingsPanel({ api, overview, onChange, onClose, onProfile
               <input type="password" value={keys.tavily} onChange={(event) => setKeys({ ...keys, tavily: event.target.value })} placeholder="tvly-…" autoComplete="off" />
               <a href="https://app.tavily.com" target="_blank" rel="noreferrer">Get a key →</a>
             </KeyRow>
-            <KeyRow label="Muse by Meta (optional, pay-as-you-go)" ok={Boolean(k.muse?.configured)} detail={k.muse?.configured ? `${k.muse.model}` : 'Stronger planner for deep thinking'} onClear={() => clearKey('metaApiKey')}>
-              <input type="password" value={keys.metaApiKey} onChange={(event) => setKeys({ ...keys, metaApiKey: event.target.value })} placeholder="LLM_…" autoComplete="off" />
-              <select className="cc-select" value={k.muse?.mode ?? 'standard'} disabled={Boolean(busy)} onChange={(event) => saveMuseMode(event.target.value)}>
-                <option value="standard">Standard: private, ~1–2¢ per request</option>
-                <option value="contributor">Contributor: ~12× cheaper, Meta may train on your data</option>
-              </select>
-              <a href="https://dev.meta.ai" target="_blank" rel="noreferrer">Get a key →</a>
-            </KeyRow>
             <KeyRow label="Twilio (calls & texts)" ok={k.twilio.configured} detail={k.twilio.configured ? `Calling from ${k.twilio.from}` : k.twilio.linked ? 'Account linked. Verify your cell, then press Claim' : 'Needed for phone calls and SMS'} onClear={() => clearKey('twilioSid', 'twilioToken', 'twilioFrom')}>
               <input value={keys.twilioSid} onChange={(event) => setKeys({ ...keys, twilioSid: event.target.value })} placeholder="Account SID (AC…)" autoComplete="off" />
               <input type="password" value={keys.twilioToken} onChange={(event) => setKeys({ ...keys, twilioToken: event.target.value })} placeholder="Auth token" autoComplete="off" />
@@ -173,16 +159,6 @@ export function AgentSettingsPanel({ api, overview, onChange, onClose, onProfile
             </select>
           </label>
           <label className="cc-check"><input type="checkbox" checked={form.confirmSends} onChange={(event) => set('confirmSends', event.target.checked)} /> Show me a Send button before any email or DM goes out</label>
-          {overview.keys.muse?.configured && (
-            <label>When should Aarvis use Muse (Meta)?
-              <select className="cc-select" value={form.museRole} onChange={(event) => set('museRole', event.target.value as AgentSettings['museRole'])}>
-                <option value="deep">Deep planning only: Gemini for quick stuff (cheapest)</option>
-                <option value="primary">Always: Muse first, Gemini as backup</option>
-                <option value="backup">Only when Gemini is busy or down</option>
-                <option value="off">Never</option>
-              </select>
-            </label>
-          )}
 
           <h3>Location</h3>
           <label>Home address<input value={form.homeAddress} onChange={(event) => set('homeAddress', event.target.value)} placeholder="25 Example St, Toronto, ON" /></label>

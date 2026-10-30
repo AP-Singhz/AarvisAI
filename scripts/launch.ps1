@@ -7,6 +7,16 @@ function Test-Up($address) {
   try { return (Invoke-WebRequest $address -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { return $false }
 }
 
+function Test-Aarvis {
+  $tokenFile = Join-Path $root '.aarvis\session-token'
+  if (-not (Test-Path $tokenFile)) { return $false }
+  try {
+    $token = (Get-Content $tokenFile -Raw).Trim()
+    $health = Invoke-RestMethod "$url/api/health" -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 12
+    return $health.ok -eq $true
+  } catch { return $false }
+}
+
 # Local AI: start Ollama if it is not already answering.
 if (-not (Test-Up 'http://127.0.0.1:11434/api/tags')) {
   $ollama = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama app.exe'
@@ -14,13 +24,20 @@ if (-not (Test-Up 'http://127.0.0.1:11434/api/tags')) {
 }
 
 # Aarvis server and dashboard: start hidden if they are not already running.
-if (-not (Test-Up $url)) {
+if (-not (Test-Aarvis)) {
   $logs = Join-Path $root '.aarvis'
   New-Item -ItemType Directory -Force $logs | Out-Null
   $env:AARVIS_NO_OPEN = '1'
   Start-Process node -ArgumentList 'scripts\start.mjs' -WorkingDirectory $root -WindowStyle Hidden `
     -RedirectStandardOutput (Join-Path $logs 'server.log') -RedirectStandardError (Join-Path $logs 'server.err.log')
-  for ($i = 0; $i -lt 60 -and -not (Test-Up $url); $i++) { Start-Sleep -Milliseconds 500 }
+  for ($i = 0; $i -lt 90 -and -not (Test-Aarvis); $i++) { Start-Sleep -Milliseconds 500 }
+  if (-not (Test-Aarvis)) {
+    if (-not $Background) {
+      Add-Type -AssemblyName System.Windows.Forms
+      [System.Windows.Forms.MessageBox]::Show("Aarvis could not start. Check .aarvis\server.err.log in $root. No alternate port was opened.", 'Aarvis startup') | Out-Null
+    }
+    return
+  }
 }
 
 # Background mode (used at login) starts the services without opening a window.

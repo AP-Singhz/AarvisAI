@@ -50,5 +50,22 @@ function New-Shortcut($folderPath, $name, $script, $description, $extraArgs = ''
 }
 
 New-Shortcut $desktop 'Aarvis AI' 'launch.vbs' 'Start Aarvis AI and open it in its own window'
-# Starts Ollama and the Aarvis server at login, without opening a window, so the phone works without launching anything.
-New-Shortcut ([Environment]::GetFolderPath('Startup')) 'Aarvis AI (background)' 'launch.vbs' 'Start Aarvis AI services at login' 'background'
+
+# Watchdog: at login and every 5 minutes, start Ollama and Aarvis in the background if they are not healthy.
+# A healthy instance is reused, so this never creates duplicates. Runs as the signed-in user; no admin rights needed.
+$taskName = 'Aarvis AI watchdog'
+$action = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32\wscript.exe') `
+  -Argument ('"' + (Join-Path $here 'launch.vbs') + '" background') -WorkingDirectory (Split-Path -Parent $here)
+$atLogon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$atLogon.Delay = 'PT30S'
+$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+  -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($atLogon, $repeat) -Settings $settings `
+  -Principal $principal -Description 'Keeps Aarvis AI and Ollama running. Remove with: Unregister-ScheduledTask "Aarvis AI watchdog"' -Force | Out-Null
+Write-Output "Registered scheduled task '$taskName' (at login + every 5 minutes)"
+
+# The watchdog replaces the older Startup-folder shortcut.
+$legacy = Join-Path ([Environment]::GetFolderPath('Startup')) 'Aarvis AI (background).lnk'
+if (Test-Path $legacy) { Remove-Item $legacy; Write-Output 'Removed the old Startup shortcut (replaced by the watchdog)' }

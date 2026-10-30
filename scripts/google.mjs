@@ -8,7 +8,7 @@ const SCOPES = [
   'https://www.googleapis.com/auth/gmail.compose',
 ]
 
-export function createGoogle({ projectRoot, port }) {
+export function createGoogle({ projectRoot, port, vault = null }) {
   const envPath = path.join(projectRoot, '.env')
   if (existsSync(envPath)) process.loadEnvFile(envPath)
 
@@ -23,7 +23,7 @@ export function createGoogle({ projectRoot, port }) {
 
   if (existsSync(tokenFile)) {
     try {
-      tokens = JSON.parse(readFileSync(tokenFile, 'utf8'))
+      tokens = vault ? vault.readJson(tokenFile) : JSON.parse(readFileSync(tokenFile, 'utf8'))
     } catch {
       tokens = null
     }
@@ -34,7 +34,8 @@ export function createGoogle({ projectRoot, port }) {
   function saveTokens(next) {
     tokens = next
     mkdirSync(tokenDir, { recursive: true })
-    writeFileSync(tokenFile, JSON.stringify(tokens), { mode: 0o600 })
+    if (vault) vault.writeJson(tokenFile, tokens)
+    else writeFileSync(tokenFile, JSON.stringify(tokens), { mode: 0o600 })
   }
 
   function status() {
@@ -65,6 +66,7 @@ export function createGoogle({ projectRoot, port }) {
   async function tokenRequest(body) {
     const response = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
+      signal: AbortSignal.timeout(12_000),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, ...body }),
     })
@@ -98,6 +100,7 @@ export function createGoogle({ projectRoot, port }) {
 
   async function api(url, options = {}) {
     const response = await fetch(url, {
+      signal: AbortSignal.timeout(15_000),
       ...options,
       headers: {
         Authorization: `Bearer ${await accessToken()}`,
@@ -110,13 +113,14 @@ export function createGoogle({ projectRoot, port }) {
     return result
   }
 
-  async function listEvents(timeMin, timeMax, maxResults = 15) {
+  async function listEvents(timeMin, timeMax, maxResults = 15, query = '') {
     const params = new URLSearchParams({
       timeMin,
       timeMax,
       singleEvents: 'true',
       orderBy: 'startTime',
       maxResults: String(maxResults),
+      ...(query ? { q: query } : {}),
     })
     const result = await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`)
     return (result.items ?? []).map((event) => ({
@@ -125,19 +129,100 @@ export function createGoogle({ projectRoot, port }) {
       start: event.start?.dateTime ?? event.start?.date,
       end: event.end?.dateTime ?? event.end?.date,
       allDay: Boolean(event.start?.date),
+      ...(event.location ? { location: event.location } : {}),
+      ...(event.description ? { description: String(event.description).slice(0, 300) } : {}),
     }))
   }
 
-  async function createEvent({ title, start, end, timeZone }) {
+  const eventTime = (value, timeZone) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? { date: value } : { dateTime: value, timeZone }
+
+  async function createEvent({ title, start, end, timeZone, location, description }) {
     const result = await api('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
       method: 'POST',
       body: JSON.stringify({
         summary: title,
-        start: { dateTime: start, timeZone },
-        end: { dateTime: end, timeZone },
+        start: eventTime(start, timeZone),
+        end: eventTime(end, timeZone),
+        ...(location ? { location } : {}),
+        ...(description ? { description } : {}),
       }),
     })
     return { id: result.id, link: result.htmlLink }
+  }
+
+  async function updateEvent(id, { title, start, end, timeZone, location, description }) {
+    const patch = {
+      ...(title ? { summary: title } : {}),
+      ...(start ? { start: eventTime(start, timeZone) } : {}),
+      ...(end ? { end: eventTime(end, timeZone) } : {}),
+      ...(location !== undefined ? { location } : {}),
+      ...(description !== undefined ? { description } : {}),
+    }
+    const result = await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return { id: result.id, title: result.summary, start: result.start?.dateTime ?? result.start?.date, end: result.end?.dateTime ?? result.end?.date, link: result.htmlLink }
+  }
+
+  async function deleteEvent(id) {
+    const response = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Bearer ${await accessToken()}` },
+    })
+    if (!response.ok && response.status !== 410) {
+      const result = await response.json().catch(() => ({}))
+      throw new Error(result.error?.message ?? `Google request failed (${response.status}).`)
+    }
+  }
+
+  async function profile() {
+    const result = await api('https://gmail.googleapis.com/gmail/v1/users/me/profile')
+    return { email: result.emailAddress }
+  }
+
+  const header = (message, name) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? ''
+
+  async function searchMail(query, maxResults = 8) {
+    const params = new URLSearchParams({ q: query || 'in:inbox', maxResults: String(Math.min(Math.max(maxResults, 1), 20)) })
+    const list = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`)
+    return Promise.all((list.messages ?? []).map(async ({ id }) => {
+      const message = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`)
+      return {
+        id,
+        threadId: message.threadId,
+        from: header(message, 'From'),
+        subject: header(message, 'Subject'),
+        date: header(message, 'Date'),
+        snippet: (message.snippet ?? '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&'),
+        unread: (message.labelIds ?? []).includes('UNREAD'),
+        labels: message.labelIds ?? [],
+      }
+    }))
+  }
+
+  function bodyText(part) {
+    if (!part) return ''
+    if (part.mimeType === 'text/plain' && part.body?.data) return Buffer.from(part.body.data, 'base64url').toString('utf8')
+    for (const child of part.parts ?? []) {
+      const text = bodyText(child)
+      if (text) return text
+    }
+    if (part.mimeType === 'text/html' && part.body?.data) {
+      return Buffer.from(part.body.data, 'base64url').toString('utf8').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    }
+    return ''
+  }
+
+  async function readMessage(id) {
+    const message = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=full`)
+    return {
+      id,
+      threadId: message.threadId,
+      from: header(message, 'From'),
+      to: header(message, 'To'),
+      subject: header(message, 'Subject'),
+      date: header(message, 'Date'),
+      body: bodyText(message.payload).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000),
+    }
   }
 
   async function inboxSummary() {
@@ -151,21 +236,52 @@ export function createGoogle({ projectRoot, port }) {
     return { unreadEstimate: total, messages }
   }
 
-  async function createDraft({ to, subject, body }) {
+  function buildMime({ to, subject, body, headers = [] }) {
     const clean = (value) => String(value).replace(/[\r\n]+/g, ' ').trim()
-    const mime = [
+    // RFC 2047 so names, emoji and accents survive in the subject line.
+    const encodedSubject = /^[\x20-\x7e]*$/.test(clean(subject)) ? clean(subject) : `=?UTF-8?B?${Buffer.from(clean(subject)).toString('base64')}?=`
+    return Buffer.from([
       `To: ${clean(to)}`,
-      `Subject: ${clean(subject)}`,
+      `Subject: ${encodedSubject}`,
+      ...headers.map(clean),
+      'MIME-Version: 1.0',
       'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
       '',
-      body,
-    ].join('\r\n')
+      String(body),
+    ].join('\r\n')).toString('base64url')
+  }
+
+  // Reply context for a received message: who to answer, the subject and the threading headers.
+  async function replyContext(messageId) {
+    const message = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}?format=metadata&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=References`)
+    const subject = header(message, 'Subject')
+    const id = header(message, 'Message-ID')
+    return {
+      threadId: message.threadId,
+      to: header(message, 'Reply-To') || header(message, 'From'),
+      subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
+      headers: id ? [`In-Reply-To: ${id}`, `References: ${[header(message, 'References'), id].filter(Boolean).join(' ')}`] : [],
+    }
+  }
+
+  async function createDraft({ to, subject, body, replyToId }) {
+    const reply = replyToId ? await replyContext(replyToId) : null
     const result = await api('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
       method: 'POST',
-      body: JSON.stringify({ message: { raw: Buffer.from(mime).toString('base64url') } }),
+      body: JSON.stringify({ message: { raw: buildMime({ to: to || reply?.to, subject: subject || reply?.subject, body, headers: reply?.headers }), ...(reply ? { threadId: reply.threadId } : {}) } }),
     })
     return { id: result.id }
   }
 
-  return { status, startAuth, finishAuth, listEvents, createEvent, inboxSummary, createDraft }
+  async function sendMail({ to, subject, body, replyToId }) {
+    const reply = replyToId ? await replyContext(replyToId) : null
+    const result = await api('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      body: JSON.stringify({ raw: buildMime({ to: to || reply?.to, subject: subject || reply?.subject, body, headers: reply?.headers }), ...(reply ? { threadId: reply.threadId } : {}) }),
+    })
+    return { id: result.id, threadId: result.threadId, to: to || reply?.to, subject: subject || reply?.subject }
+  }
+
+  return { status, startAuth, finishAuth, listEvents, createEvent, updateEvent, deleteEvent, profile, searchMail, readMessage, inboxSummary, createDraft, sendMail, replyContext }
 }

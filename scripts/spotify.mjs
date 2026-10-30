@@ -4,9 +4,9 @@ import { createArtistMatcher, norm } from './artists.mjs'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-const SCOPES = 'user-modify-playback-state user-read-playback-state'
+const SCOPES = 'user-modify-playback-state user-read-playback-state streaming user-read-email user-read-private'
 
-export function createSpotify({ projectRoot, port }) {
+export function createSpotify({ projectRoot, port, vault = null }) {
   const envPath = path.join(projectRoot, '.env')
   if (existsSync(envPath)) process.loadEnvFile(envPath)
 
@@ -21,7 +21,7 @@ export function createSpotify({ projectRoot, port }) {
 
   if (existsSync(tokenFile)) {
     try {
-      tokens = JSON.parse(readFileSync(tokenFile, 'utf8'))
+      tokens = vault ? vault.readJson(tokenFile) : JSON.parse(readFileSync(tokenFile, 'utf8'))
     } catch {
       tokens = null
     }
@@ -32,7 +32,8 @@ export function createSpotify({ projectRoot, port }) {
   function saveTokens(next) {
     tokens = next
     mkdirSync(tokenDir, { recursive: true })
-    writeFileSync(tokenFile, JSON.stringify(tokens), { mode: 0o600 })
+    if (vault) vault.writeJson(tokenFile, tokens)
+    else writeFileSync(tokenFile, JSON.stringify(tokens), { mode: 0o600 })
   }
 
   function status() {
@@ -69,7 +70,7 @@ export function createSpotify({ projectRoot, port }) {
 
   function remember(result) {
     accessCache = { token: result.access_token, expires: Date.now() + (result.expires_in - 60) * 1000 }
-    if (result.refresh_token) saveTokens({ refresh_token: result.refresh_token })
+    saveTokens({ refresh_token: result.refresh_token ?? tokens?.refresh_token, scope: result.scope ?? tokens?.scope ?? '' })
   }
 
   async function finishAuth(code, state) {
@@ -89,6 +90,15 @@ export function createSpotify({ projectRoot, port }) {
     if (accessCache && accessCache.expires > Date.now()) return accessCache.token
     remember(await tokenRequest({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token }))
     return accessCache.token
+  }
+
+  async function webToken() {
+    const accessTokenValue = await accessToken()
+    const granted = new Set((tokens?.scope ?? '').split(' '))
+    if (!['streaming', 'user-read-email', 'user-read-private'].every((scope) => granted.has(scope))) {
+      throw new Error('Reconnect Spotify in Aarvis to authorize in-app web playback. Your existing connection only has remote-control permissions.')
+    }
+    return { accessToken: accessTokenValue }
   }
 
   async function api(route, options = {}) {
@@ -226,9 +236,45 @@ export function createSpotify({ projectRoot, port }) {
     }
   }
 
-  async function play(query, kind = 'track') {
+  // Each surface plays on its own device: the phone app and Siri use the iPhone, the PC app uses the PC's Chrome player.
+  // Speakers such as an Echo are only used when picked explicitly.
+  const NO_PHONE = 'Your iPhone isn’t showing up in Spotify yet. Open the Spotify app on it, then try again.'
+  const NO_PC = 'I can’t see the Spotify player on your PC yet. Ask me to play something from here and I’ll open it.'
+
+  async function phoneDevice() {
+    const list = (await devices()).filter((d) => !d.is_restricted)
+    const wanted = (process.env.SPOTIFY_PHONE_DEVICE ?? '').trim().toLowerCase()
+    return (wanted && list.find((d) => d.name.toLowerCase().includes(wanted)))
+      || list.find((d) => /smartphone/i.test(d.type) && /iphone/i.test(d.name))
+      || list.find((d) => /smartphone/i.test(d.type))
+      || null
+  }
+
+  async function phoneOrThrow() {
+    const phone = await phoneDevice()
+    if (!phone) throw Object.assign(new Error(NO_PHONE), { code: 'NO_PHONE' })
+    return phone
+  }
+
+  async function pcOrThrow() {
+    const { device } = await findDevice()
+    if (!device) throw Object.assign(new Error(NO_PC), { code: 'NO_PC' })
+    return device
+  }
+
+  // Playing may open the PC player in Chrome; controls and shuffle never launch anything.
+  async function resolveTarget(deviceId, where, launch = false) {
+    if (deviceId) return deviceId
+    if (where === 'pc') return (launch ? await pickDevice() : await pcOrThrow()).id
+    return (await phoneOrThrow()).id
+  }
+
+  async function play(query, kind = 'track', where = 'pc', deviceId) {
     const { item, label, context } = await resolve(query, kind)
-    const device = await pickDevice()
+    const device = deviceId
+      ? (await devices()).find((entry) => entry.id === deviceId && !entry.is_restricted)
+      : where === 'phone' ? await phoneOrThrow() : await pickDevice()
+    if (!device) throw new Error('The selected Spotify device is not ready. Re-enable the web player and try again.')
     const body = context ? { context_uri: item.uri } : { uris: [item.uri] }
     await startPlayback(device.id, body)
     await sleep(1500)
@@ -238,13 +284,13 @@ export function createSpotify({ projectRoot, port }) {
       await sleep(1500)
       const retry = await api('/me/player').catch(() => ({}))
       if (!retry.is_playing) {
-        throw new Error(`Spotify accepted ${label} but ${device.name} is not playing. Open Spotify on ${device.name} and try again.`)
+        throw new Error(`Spotify accepted ${label}, but playback on ${device.name} was not confirmed. For the Aarvis web player, tap Play to allow browser audio; otherwise check the selected Spotify device.`)
       }
     }
     return `Playing ${label} on ${device.name}.`
   }
 
-  async function control(action) {
+  async function control(action, options = {}) {
     const routes = {
       pause: ['PUT', '/me/player/pause', 'Paused.'],
       resume: ['PUT', '/me/player/play', 'Resuming.'],
@@ -253,9 +299,78 @@ export function createSpotify({ projectRoot, port }) {
     }
     const entry = routes[action]
     if (!entry) throw new Error('Unknown Spotify control.')
-    await api(entry[1], { method: entry[0] })
+    let query = ''
+    const where = options.where ?? (options.phone ? 'phone' : undefined)
+    if (options.deviceId || where) {
+      let target = options.deviceId
+      if (!target) {
+        try {
+          target = await resolveTarget(undefined, where)
+        } catch (error) {
+          // Pausing must always work, so it falls back to whatever is playing; everything else stays on this surface's device.
+          if (action !== 'pause') throw error
+        }
+      }
+      if (target) query = `?device_id=${encodeURIComponent(target)}`
+    }
+    await api(`${entry[1]}${query}`, { method: entry[0] })
     return entry[2]
   }
 
-  return { status, startAuth, finishAuth, devices, search, resolve, play, control }
+  // Remote-control helpers for the phone player. They act on the device the user picked (or the active one) and
+  // never launch anything on the PC.
+  async function nowPlaying() {
+    const state = await api('/me/player')
+    const item = state.item
+    if (!item) return { active: Boolean(state.device), isPlaying: false, device: state.device ? { id: state.device.id, name: state.device.name, type: state.device.type } : null }
+    const images = item.album?.images ?? item.images ?? []
+    return {
+      active: true,
+      isPlaying: Boolean(state.is_playing),
+      track: {
+        name: item.name,
+        artists: (item.artists ?? [{ name: item.show?.publisher ?? '' }]).map((artist) => artist.name).join(', '),
+        album: item.album?.name ?? item.show?.name ?? '',
+        image: images[1]?.url ?? images[0]?.url ?? '',
+        durationMs: item.duration_ms ?? 0,
+      },
+      progressMs: state.progress_ms ?? 0,
+      shuffle: Boolean(state.shuffle_state),
+      device: state.device ? { id: state.device.id, name: state.device.name, type: state.device.type } : null,
+    }
+  }
+
+  async function deviceList() {
+    return (await devices()).filter((d) => !d.is_restricted).map((d) => ({
+      id: d.id, name: d.name, type: d.type, active: Boolean(d.is_active), volume: d.volume_percent ?? null,
+    }))
+  }
+
+  async function transfer(deviceId, shouldPlay = true) {
+    await api('/me/player', { method: 'PUT', body: JSON.stringify({ device_ids: [deviceId], play: shouldPlay }) })
+  }
+
+  async function searchTracks(q) {
+    const items = await search(q, 'track', 8)
+    return items.filter((track) => !isCover(track)).map((track) => ({
+      uri: track.uri,
+      name: track.name,
+      artists: track.artists.map((artist) => artist.name).join(', '),
+      image: track.album?.images?.[2]?.url ?? track.album?.images?.[0]?.url ?? '',
+    }))
+  }
+
+  async function playUri(uri, deviceId, where = 'phone') {
+    const target = await resolveTarget(deviceId, where, true)
+    const body = /^spotify:track:/.test(uri) ? { uris: [uri] } : { context_uri: uri }
+    await startPlayback(target, body)
+  }
+
+  async function setShuffle(on, deviceId, where = 'phone') {
+    const query = new URLSearchParams({ state: on ? 'true' : 'false' })
+    query.set('device_id', await resolveTarget(deviceId, where))
+    await api(`/me/player/shuffle?${query}`, { method: 'PUT' })
+  }
+
+  return { status, startAuth, finishAuth, webToken, devices, search, resolve, play, control, nowPlaying, deviceList, transfer, searchTracks, playUri, setShuffle }
 }

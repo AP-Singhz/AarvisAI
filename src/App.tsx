@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { KokoroTTS as KokoroModel } from 'kokoro-js'
-
-type Task = {
-  id: string
-  title: string
-  completed: boolean
-  createdAt: string
-}
+import DesktopPlayer from './DesktopPlayer'
+import { LocalSetup, useLocalContext } from './localContext'
+import { useSpotifyWebPlayback, WebPlaybackSetup } from './spotifyWebPlayback'
+import { Places, usePlaces } from './Places'
+import { Pagination, PagedText, usePagination } from './Pagination'
+import WeatherForecast from './WeatherForecast'
+import GoogleMapsSetup from './GoogleMapsSetup'
+import TravelWidget from './TravelWidget'
+import { useSharedTasks } from './sharedTasks'
+import { CommandCenter } from './agent/CommandCenter'
+import { ArcReactor } from './ArcReactor'
+import { JarvisHud } from './JarvisHud'
+import './desktopViews.css'
 
 type VoiceState = 'idle' | 'listening' | 'processing' | 'speaking'
 
@@ -37,7 +43,6 @@ type SpeechRecognitionWindow = Window & {
 
 declare const __AARVIS_TOKEN__: string
 
-const STORAGE_KEY = 'aarvis.tasks.v1'
 const VOICE_MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX'
 let voiceModelPromise: Promise<KokoroModel> | null = null
 let voiceModelReady = false
@@ -89,70 +94,12 @@ function SleepScreen({ now, brightness, onBrightness, onWake }: {
       <div className="sleep-controls">
         <label>
           BRIGHTNESS
-          <input type="range" min={3} max={100} value={brightness} onChange={(event) => onBrightness(Number(event.target.value))} />
+          <input aria-label="Sleep brightness" aria-valuetext={`${brightness}%`} type="range" min={3} max={100} value={brightness} onChange={(event) => onBrightness(Number(event.target.value))} />
         </label>
+        <output aria-live="polite">{brightness}%</output>
         <button type="button" onClick={onWake}>Wake</button>
       </div>
     </div>
-  )
-}
-
-function ArcReactor() {
-  const ticks = Array.from({ length: 72 }, (_, index) => index)
-  const triangle = '200,128 262,236 138,236'
-  return (
-    <svg className="reactor" viewBox="0 0 400 400" aria-hidden="true">
-      <defs>
-        <radialGradient id="rx-core" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#eafffd" />
-          <stop offset="35%" stopColor="#7ff6ec" />
-          <stop offset="100%" stopColor="#0f6d72" stopOpacity="0" />
-        </radialGradient>
-        <radialGradient id="rx-halo" cx="50%" cy="50%" r="50%">
-          <stop offset="55%" stopColor="#35d8d0" stopOpacity="0" />
-          <stop offset="100%" stopColor="#35d8d0" stopOpacity=".22" />
-        </radialGradient>
-      </defs>
-      <circle cx="200" cy="200" r="196" fill="url(#rx-halo)" />
-      <circle className="rx-line" cx="200" cy="200" r="192" />
-      <g className="rx-spin-rev">
-        {ticks.map((tick) => (
-          <line
-            key={tick}
-            className={tick % 6 === 0 ? 'rx-tick rx-tick-long' : 'rx-tick'}
-            x1="200" y1="14" x2="200" y2={tick % 6 === 0 ? 30 : 22}
-            transform={`rotate(${tick * 5} 200 200)`}
-          />
-        ))}
-      </g>
-      <circle className="rx-dash rx-spin" cx="200" cy="200" r="166" />
-      <circle className="rx-seg rx-spin-rev" cx="200" cy="200" r="150" />
-      <circle className="rx-amber rx-spin" cx="200" cy="200" r="136" />
-      <circle className="rx-line" cx="200" cy="200" r="120" />
-      <g className="rx-spin-slow">
-        {[30, 150, 270].map((angle) => (
-          <line key={angle} className="rx-spoke" x1="200" y1="132" x2="200" y2="82" transform={`rotate(${angle} 200 200)`} />
-        ))}
-        <circle className="rx-line rx-bright" cx="200" cy="200" r="76" />
-      </g>
-      <polygon className="rx-triangle" points={triangle} />
-      <polygon className="rx-triangle rx-triangle-inner" points="200,152 241,222 159,222" />
-      <g className="rx-core">
-        <circle cx="200" cy="200" r="58" fill="url(#rx-core)" />
-        <text x="200" y="217" textAnchor="middle" className="rx-letter">A</text>
-      </g>
-    </svg>
-  )
-}
-
-function isTask(value: unknown): value is Task {
-  if (typeof value !== 'object' || value === null) return false
-  const task = value as Record<string, unknown>
-  return (
-    typeof task.id === 'string' &&
-    typeof task.title === 'string' &&
-    typeof task.completed === 'boolean' &&
-    typeof task.createdAt === 'string'
   )
 }
 
@@ -172,12 +119,15 @@ function formatDate(date: Date) {
 }
 
 function App() {
-  const [tasks, setTasks] = useState<Task[]>([])
+  const [view, setView] = useState('home')
+  const [connectionView, setConnectionView] = useState('services')
+  const [calendarDay, setCalendarDay] = useState(0)
+  const [assistantDraft, setAssistantDraft] = useState('')
+  const [mapsUrl, setMapsUrl] = useState('')
   const [taskTitle, setTaskTitle] = useState('')
   const [now, setNow] = useState(() => new Date())
-  const [storageReady, setStorageReady] = useState(false)
-  const [storageError, setStorageError] = useState('')
   const [notice, setNotice] = useState('')
+  const [lastResponse, setLastResponse] = useState('')
   const [voiceState, setVoiceState] = useState<VoiceState>('idle')
   const [transcript, setTranscript] = useState('')
   const [speechStatus, setSpeechStatus] = useState<'ready' | 'loading' | 'playing'>('ready')
@@ -190,11 +140,19 @@ function App() {
       return ''
     }
   })
+  const local = useLocalContext(cliToken)
+  const memory = usePlaces(cliToken, local.location)
+  const { tasks, setTasks, ready: storageReady, error: storageError, synced: tasksSynced } = useSharedTasks(cliToken)
+  const taskPages = usePagination(tasks, 4)
   const [codeTaskId, setCodeTaskId] = useState('')
   const [codeTaskStatus, setCodeTaskStatus] = useState('')
   const [google, setGoogle] = useState({ configured: false, connected: false })
   const [spotify, setSpotify] = useState({ configured: false, connected: false })
+  const spotifyWeb = useSpotifyWebPlayback(cliToken, spotify.connected, 'pc')
   const [aiReady, setAiReady] = useState(false)
+  const [aiLabel, setAiLabel] = useState('Local · qwen3:4b')
+  const [serviceError, setServiceError] = useState('')
+  const [servicesChecked, setServicesChecked] = useState(false)
   const [proposal, setProposal] = useState<{ id: string; summary: string; kind: string } | null>(null)
   const proposalRef = useRef<{ id: string; summary: string; kind: string } | null>(null)
   const taskInput = useRef<HTMLInputElement>(null)
@@ -249,6 +207,10 @@ function App() {
   }, [])
 
   const [wakeHeard, setWakeHeard] = useState(false)
+  const [lastReply, setLastReply] = useState('')
+  const [following, setFollowing] = useState(false)
+  const followUpRef = useRef(false)
+  const previousVoiceRef = useRef<VoiceState>('idle')
   const [sleepMode, setSleepMode] = useState(false)
   const [sleepBrightness, setSleepBrightness] = useState(() => {
     try { return Math.min(100, Math.max(3, Number(localStorage.getItem('aarvis.sleep.brightness')) || 35)) } catch { return 35 }
@@ -358,6 +320,17 @@ function App() {
   }, [wakeOn, voiceState === 'listening', micState, micArmed])
 
   useEffect(() => {
+    const previous = previousVoiceRef.current
+    previousVoiceRef.current = voiceState
+    if (previous === 'listening' && voiceState !== 'listening') setFollowing(false)
+    if (previous !== 'speaking' || voiceState !== 'idle' || !followUpRef.current) return
+    followUpRef.current = false
+    if (!wakeOn || isHomeScreenApp || (micState !== 'granted' && !micArmed)) return
+    const timer = window.setTimeout(() => { setFollowing(true); startVoice() }, 450)
+    return () => window.clearTimeout(timer)
+  }, [voiceState])
+
+  useEffect(() => {
     // Shortcut links can add ?listen=1 to start listening on open; iOS may still require a tap.
     const params = new URLSearchParams(window.location.search)
     if (params.get('listen') !== '1') return
@@ -377,40 +350,6 @@ function App() {
     try { localStorage.setItem('aarvis.wake.v1', next ? '1' : '0') } catch { /* ignore */ }
     showNotice(next ? 'Wake word on. Say "Hey Aarvis" followed by your request.' : 'Wake word off.')
   }
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY)
-      if (saved) {
-        const parsed: unknown = JSON.parse(saved)
-        if (!Array.isArray(parsed) || !parsed.every(isTask)) {
-          throw new Error('Saved tasks are not in the expected format.')
-        }
-        setTasks(parsed)
-      }
-      setStorageReady(true)
-    } catch (error) {
-      setStorageError(
-        error instanceof Error
-          ? `Couldn't load saved tasks: ${error.message}`
-          : "Couldn't load saved tasks from this browser.",
-      )
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!storageReady) return
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
-      setStorageError('')
-    } catch (error) {
-      setStorageError(
-        error instanceof Error
-          ? `Couldn't save tasks: ${error.message}`
-          : "Couldn't save tasks in this browser.",
-      )
-    }
-  }, [storageReady, tasks])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000)
@@ -455,26 +394,33 @@ function App() {
   useEffect(() => {
     if (!cliToken) return
     let cancelled = false
-    fetch('/api/google/status', { headers: { Authorization: `Bearer ${cliToken}` } })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((status: { configured: boolean; connected: boolean } | null) => {
-        if (!cancelled && status) setGoogle(status)
-      })
-      .catch(() => undefined)
-    fetch('/api/spotify/status', { headers: { Authorization: `Bearer ${cliToken}` } })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((status: { configured: boolean; connected: boolean } | null) => {
-        if (!cancelled && status) setSpotify(status)
-      })
-      .catch(() => undefined)
-    fetch('/api/health', { headers: { Authorization: `Bearer ${cliToken}` } })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((health: { ai?: { ready?: boolean } } | null) => {
-        if (!cancelled && health) setAiReady(Boolean(health.ai?.ready))
-      })
-      .catch(() => undefined)
+    let active = false
+    async function check(initial = false) {
+      if (active || (!initial && document.visibilityState === 'hidden')) return
+      active = true
+      try {
+        const response = await fetch('/api/health', { headers: { Authorization: `Bearer ${cliToken}` }, signal: AbortSignal.timeout(12_000) })
+        if (!response.ok) throw new Error(response.status === 401 ? 'The bridge token does not match. Open Settings → AI setup.' : 'The local bridge is unavailable. Reconnecting automatically…')
+        const health = await response.json() as { ai?: { ready?: boolean; provider?: string; model?: string }; services?: { google: typeof google; spotify: typeof spotify } }
+        if (cancelled) return
+        setAiReady(Boolean(health.ai?.ready))
+        if (health.ai?.model) setAiLabel(`${health.ai.provider === 'gemini' ? 'Gemini' : 'Local'} · ${health.ai.model}`)
+        if (health.services) { setGoogle(health.services.google); setSpotify(health.services.spotify) }
+        setServiceError('')
+      } catch (error) {
+        if (!cancelled) { setAiReady(false); setServiceError(error instanceof Error ? error.message : 'Connection failed. Retrying automatically…') }
+      } finally { if (!cancelled) setServicesChecked(true); active = false }
+    }
+    void check(true)
+    const timer = window.setInterval(() => void check(), 20_000)
+    const visible = () => { if (document.visibilityState === 'visible') void check() }
+    document.addEventListener('visibilitychange', visible)
+    window.addEventListener('online', visible)
     return () => {
       cancelled = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', visible)
+      window.removeEventListener('online', visible)
     }
   }, [cliToken])
 
@@ -489,6 +435,7 @@ function App() {
 
   function showNotice(message: string) {
     setNotice(message)
+    setLastResponse(message)
     window.clearTimeout(noticeTimer.current)
     noticeTimer.current = window.setTimeout(() => setNotice(''), 5000)
   }
@@ -509,6 +456,7 @@ function App() {
   }
 
   function stopSpeech() {
+    followUpRef.current = false
     speechRequestRef.current += 1
     window.speechSynthesis?.cancel()
     clearSpeechAudio()
@@ -594,6 +542,7 @@ function App() {
       method: body === undefined ? 'GET' : 'POST',
       headers: { Authorization: `Bearer ${cliToken}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(route.includes('/assistant') ? 120_000 : 30_000),
     })
     const result = (await response.json().catch(() => ({}))) as T & { error?: string }
     if (!response.ok) throw new Error(result.error ?? `Request failed (${response.status}).`)
@@ -603,6 +552,7 @@ function App() {
   function setPendingProposal(next: { id: string; summary: string; kind: string } | null) {
     proposalRef.current = next
     setProposal(next)
+    if (next) setView('assistant')
   }
 
   async function connectGoogle() {
@@ -617,7 +567,7 @@ function App() {
   async function enterSleep() {
     sleepChangedAt.current = Date.now()
     setSleepMode(true)
-    void document.documentElement.requestFullscreen?.().catch(() => undefined)
+    // scripts/displays.ps1 makes the window fullscreen after the other displays are off, so it also works by voice.
     try {
       await bridge<{ message: string }>('/api/system/sleep', {})
     } catch (error) {
@@ -661,9 +611,12 @@ function App() {
   useEffect(() => {
     if (!sleepMode) return
     const onKey = (event: KeyboardEvent) => {
-      // Arrow keys still adjust the brightness slider; any other key wakes.
-      const onSlider = (event.target as HTMLElement | null)?.tagName === 'INPUT'
-      if (onSlider && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) return
+      // Keep navigation and native keyboard controls available without waking.
+      if (event.key === 'Tab') return
+      const onControls = (event.target as HTMLElement | null)?.closest('.sleep-controls')
+      if (onControls) return
+      // The sleep script taps Alt and F11 to make the window fullscreen; those must not wake it.
+      if (['Alt', 'F11', 'Control', 'Shift', 'Meta'].includes(event.key)) return
       void wakeUp()
     }
     window.addEventListener('keydown', onKey)
@@ -676,20 +629,6 @@ function App() {
       window.location.href = url
     } catch (error) {
       showNotice(error instanceof Error ? error.message : "Couldn't start Spotify sign-in.")
-    }
-  }
-
-  async function proposeGoogle(kind: 'event' | 'draft', prompt: string) {
-    try {
-      const result = await bridge<{ id: string; summary: string; kind: string }>('/api/google/propose', { kind, prompt })
-      setPendingProposal(result)
-      const message = `${kind === 'event' ? 'Shall I add' : 'Shall I save'} ${result.summary}? Say confirm or cancel.`
-      showNotice(message)
-      void speak(message)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Google request failed.'
-      showNotice(message)
-      void speak(message)
     }
   }
 
@@ -761,6 +700,28 @@ function App() {
 
   async function handleVoiceCommand(rawCommand: string) {
     const command = rawCommand.trim().replace(/^hey aarvis[,. ]*/i, '')
+    setMapsUrl('')
+    if (/^(thanks|thank you|that'?s all|that is all|nothing|no thanks|never ?mind|stop|bye|goodbye|all good)[.!, ]*(aarvis)?[.! ]*$/i.test(command)) {
+      followUpRef.current = false
+      setLastReply('Anytime.')
+      void speak('Anytime.')
+      return
+    }
+    try {
+      const result = await memory.command(command)
+      if (result) {
+        setMapsUrl(result.mapsUrl ?? '')
+        setLastReply(result.answer)
+        if (view !== 'home') setView('assistant')
+        showNotice(result.answer)
+        void speak(result.answer)
+        return
+      }
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Saved places request failed.')
+      setView('assistant')
+      return
+    }
     if (proposalRef.current) {
       if (/^(yes|yeah|confirm|confirmed|go ahead|do it|save it|that'?s right|correct)\b/i.test(command)) {
         void confirmProposal()
@@ -772,143 +733,27 @@ function App() {
       }
       setPendingProposal(null)
     }
-    if (/\b(good morning|morning briefing|morning routine|start my day)\b/i.test(command)) {
-      runBriefing('morning')
-      return
-    }
-
-    if (/\b(evening debrief|night routine|good night|wind.?down|wrap up my day)\b/i.test(command)) {
-      runBriefing('evening')
-      return
-    }
-
-    const taskMatch = command.match(/^(?:add|create)\s+(?:a\s+)?task\s+(?:to\s+)?(.+)$/i)
-    if (taskMatch?.[1]) {
-      const title = taskMatch[1].trim().replace(/[.!?]+$/, '')
-      setTasks((current) => [
-        {
-          id: crypto.randomUUID(),
-          title,
-          completed: false,
-          createdAt: new Date().toISOString(),
-        },
-        ...current,
-      ])
-      const response = `I've added ${title} to your task list.`
-      showNotice(response)
-      speak(response)
-      return
-    }
-
     if (/\b(wake up|wake the (screens?|monitors?|displays?)|(screens?|monitors?|displays?) on|turn on (the |my )?(screens?|monitors?|displays?))\b/i.test(command)) {
       void wakeUp()
       return
     }
 
-    if (/\b(good ?night|go to sleep|turn off (the |my )?(monitors?|screens?|displays?)|(monitors?|screens?|displays?) off)\b/i.test(command)) {
+    if (/^(good ?night|go to sleep|turn off (the |my )?(monitors?|screens?|displays?)|(monitors?|screens?|displays?) off)\b/i.test(command)) {
       void enterSleep()
       return
     }
 
-    const musicWords = /^(?:please\s+)?(?:play|put on|queue up)\s+(.+)$/i.exec(command)
-    const musicControl = /^(?:please\s+)?(pause|stop)(?:\s+(?:the\s+)?(?:music|song|spotify))?$|^(?:please\s+)?(resume|continue)(?:\s+(?:the\s+)?(?:music|song|spotify))?$|^(?:please\s+)?(?:(next|skip)(?:\s+(?:song|track))?|(previous|go back)(?:\s+(?:song|track))?)$/i.exec(command)
-    if (musicWords || musicControl || /\b(spotify|play music)\b/i.test(command)) {
-      if (!spotify.connected || !cliToken) {
-        const response = 'Spotify is not connected yet. Connect it from the Connections panel and I will play on request.'
-        showNotice(response)
-        speak(response)
-        return
-      }
-      try {
-        let message: string
-        if (musicControl) {
-          const word = (musicControl[1] ?? musicControl[2] ?? musicControl[3] ?? musicControl[4] ?? '').toLowerCase()
-          const action = word === 'stop' ? 'pause' : word === 'continue' ? 'resume' : word === 'skip' ? 'next' : word === 'go back' ? 'previous' : word
-          message = (await bridge<{ message: string }>('/api/spotify/control', { action })).message
-        } else if (musicWords) {
-          const query = musicWords[1].replace(/\s+(?:on|in)\s+spotify$/i, '').replace(/^(?:some\s+)?/i, '').trim()
-          const kind = /\bplaylist\b/i.test(query) ? 'playlist' : /\balbum\b/i.test(query) ? 'album' : 'track'
-          message = (await bridge<{ message: string }>('/api/spotify/play', { query: query.replace(/\b(playlist|album)\b/gi, '').trim() || query, kind })).message
-        } else {
-          message = 'Tell me what to play, for example: play Blinding Lights.'
-        }
-        showNotice(message)
-        void speak(message)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Spotify request failed.'
-        showNotice(message)
-        void speak(message)
-      }
+    if (!cliToken) {
+      const response = 'The Aarvis server is not connected yet. Add its session token in Settings.'
+      showNotice(response)
+      speak(response)
       return
     }
 
-    if (/\b(schedule|calendar|meeting|appointment|remind me)\b/i.test(command)) {
-      if (!google.connected || !cliToken) {
-        const response = "Google Calendar isn't connected yet, so I haven't created an event. Connect your Google account to enable scheduling."
-        showNotice(response)
-        speak(response)
-        return
-      }
-      if (/\b(what'?s|what is|show|read|do i have)\b.*\b(calendar|schedule|today|tomorrow)\b/i.test(command)) {
-        try {
-          const summary = await googleBriefing(/tomorrow/i.test(command) ? 'evening' : 'morning')
-          showNotice(summary)
-          void speak(summary)
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'Google request failed.'
-          showNotice(message)
-          void speak(message)
-        }
-        return
-      }
-      await proposeGoogle('event', command)
-      return
-    }
-
-    if (/\b(gmail|email|e-mail|draft|inbox)\b/i.test(command)) {
-      if (!google.connected || !cliToken) {
-        const response = 'Gmail is not connected yet, so I have not read or drafted any message. Gmail will never send a message without your review.'
-        showNotice(response)
-        speak(response)
-        return
-      }
-      if (/\b(draft|write|compose)\b/i.test(command)) {
-        await proposeGoogle('draft', command)
-        return
-      }
+    // Only explicit requests about the app's own code go to the Copilot coding CLI; everything else goes to the agent.
+    if (/^(copilot|code task|coding task)\b[:,]?\s+|\b(change|update|fix|add a feature to|edit)\s+(the |your )?(aarvis )?(app|code|codebase|source)\b/i.test(command)) {
       try {
-        const data = await bridge<{ inbox: { messages: { from: string; subject: string }[] } }>('/api/google/briefing').then((result) => result.inbox)
-        const response = data.messages.length
-          ? `You have unread email, including ${data.messages.slice(0, 5).map((message) => `${message.from} about ${message.subject}`).join('. ')}.`
-          : 'Your inbox has no unread messages.'
-        showNotice(response)
-        void speak(response)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Google request failed.'
-        showNotice(message)
-        void speak(message)
-      }
-      return
-    }
-
-    if (/\b(feature|change|update|code|bug|fix)\b/i.test(command)) {
-      if (!cliToken) {
-        const response = 'The Copilot coding CLI is not connected. Start it in the project terminal and add its session token in Connections.'
-        showNotice(response)
-        speak(response)
-        return
-      }
-      try {
-        const response = await fetch('/api/code-tasks', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${cliToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ prompt: command }),
-        })
-        const result: { id?: string; message?: string; error?: string } = await response.json()
-        if (!response.ok) throw new Error(result.error ?? `Request failed (${response.status}).`)
+        const result = await bridge<{ id?: string; message?: string }>('/api/code-tasks', { prompt: command.replace(/^(copilot|code task|coding task)\b[:,]?\s+/i, ''), location: local.location })
         const message = result.message ?? 'Copilot started your coding task in an isolated worktree.'
         setCodeTaskId(result.id ?? '')
         setCodeTaskStatus(`Task ${result.id ?? ''} is running. Approve Copilot requests in the CLI terminal.`)
@@ -922,40 +767,27 @@ function App() {
       return
     }
 
-    if (/\b(tasks|to.?do|what do i have)\b/i.test(command)) {
-      const pendingTasks = tasks.filter((task) => !task.completed)
-      const response = pendingTasks.length
-        ? `You have ${pendingTasks.length} task${pendingTasks.length === 1 ? '' : 's'}: ${pendingTasks.map((task) => task.title).join('. ')}.`
-        : 'You have no open tasks right now.'
-      showNotice(response)
-      speak(response)
-      return
-    }
-
-    if (!cliToken) {
-      const response = "I can manage your local tasks and read briefings, but the local AI is not connected yet. Start Ollama and connect the Aarvis local CLI."
-      showNotice(response)
-      speak(response)
-      return
-    }
+    setVoiceState('processing')
     try {
-      const response = await fetch('/api/assistant', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cliToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ prompt: command }),
+      const wantsMusic = spotify.connected && /\b(play|pause|resume|skip|next|previous|song|track|music|spotify|playlist|album)\b/i.test(command)
+      const result = await bridge<{ reply: string; tools: { name: string; ok: boolean }[] }>('/api/agent/chat', {
+        prompt: command,
+        location: local.location,
+        surface: 'pc',
+        voice: true,
+        spotifyDeviceId: wantsMusic ? spotifyWeb.activate() : undefined,
       })
-      const result: { answer?: string; error?: string } = await response.json()
-      if (!response.ok) throw new Error(result.error ?? `Local AI request failed (${response.status}).`)
-      const answer = result.answer
-      if (!answer) throw new Error('Local AI returned an empty response.')
-      showNotice(answer)
-      speak(answer)
+      if (result.tools.some((tool) => tool.name.startsWith('save_place'))) void memory.refresh()
+      window.dispatchEvent(new CustomEvent('aarvis:agent-updated'))
+      showNotice(result.reply)
+      setLastReply(result.reply)
+      // Keep the conversation going: after Aarvis finishes speaking, listen for a follow-up without the wake word.
+      followUpRef.current = wakeOn && !isHomeScreenApp
+      speak(result.reply)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Local AI request failed.'
+      const message = error instanceof Error ? error.message : 'The agent request failed.'
       showNotice(message)
+      setLastReply(message)
       speak(message)
     }
   }
@@ -1096,27 +928,22 @@ function App() {
       : now.getHours() < 18
         ? 'Good afternoon'
         : 'Good evening'
+  const selectedDay = new Date(now)
+  selectedDay.setDate(selectedDay.getDate() + calendarDay)
+  const calendarPages = usePagination((week ?? []).filter((event) => dayKey(eventDate(event)) === dayKey(selectedDay)), 3)
+  const views = [['home', 'Home'], ['agent', 'Command center'], ['overview', 'Overview'], ['assistant', 'Ask Aarvis'], ['tasks', 'My tasks'], ['calendar', 'Calendar'], ['music', 'Music'], ['places', 'Places & travel'], ['connections', 'Settings']]
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell desktop-views view-${view}`}>
       <aside className="sidebar">
-        <a className="brand" href="#" aria-label="Aarvis AI home">
+        <a className="brand" href="#overview" onClick={(event) => { event.preventDefault(); setView('agent') }} aria-label="Aarvis AI home">
           <span className="brand-mark">A</span>
           <span className="brand-name">AARVIS<span>AI</span></span>
         </a>
 
         <div className="sidebar-label">WORKSPACE</div>
         <nav className="nav-list" aria-label="Main navigation">
-          <a className="nav-item active" href="#overview">
-            <span className="nav-icon">⌂</span> Overview
-          </a>
-          <a className="nav-item" href="#tasks">
-            <span className="nav-icon">✓</span> My tasks
-            {pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}
-          </a>
-          <a className="nav-item" href="#connections">
-            <span className="nav-icon">◈</span> Connections
-          </a>
+          {views.map(([id, label]) => <button key={id} type="button" className={`nav-item${view === id ? ' active' : ''}`} aria-current={view === id ? 'page' : undefined} onClick={() => setView(id)}>{label}{id === 'tasks' && pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}</button>)}
         </nav>
 
         <div className="sidebar-spacer" />
@@ -1124,7 +951,7 @@ function App() {
           <span className="live-dot" />
           <div>
             <strong>Personal workspace</strong>
-            <span>Your data stays in this browser</span>
+            <span>{tasksSynced ? 'Memory synced with PC' : 'Memory waiting to sync'}</span>
           </div>
         </div>
         <div className="profile">
@@ -1139,32 +966,84 @@ function App() {
 
       <section className="main-content" id="overview">
         <header className="topbar">
-          <div className="breadcrumb">Workspace <span>/</span> Overview</div>
+          <div className="breadcrumb">Workspace <span>/</span> {views.find(([id]) => id === view)?.[1]}</div>
           <div className="topbar-right">
-            <span className="system-status"><span className="status-dot" /> LOCAL MODE</span>
+            <button type="button" className="system-status connection-status-button" onClick={() => setView('connections')} title={serviceError || 'Connections recover automatically'}><span className={aiReady ? 'status-dot' : 'disconnected-dot'} /> {!servicesChecked ? 'CHECKING SERVICES' : serviceError ? 'RECONNECTING' : aiReady ? 'AI ONLINE' : 'AI NOT READY'}</button>
             <div className="topbar-divider" />
             <time className="topbar-time">{formatClock(now)}</time>
           </div>
         </header>
 
         <div className="dashboard">
-          <section className="welcome-row">
+          {view === 'home' && (
+            <div className="desktop-pane hud-pane">
+              <JarvisHud
+                token={cliToken}
+                name="Aaron"
+                context={local.context}
+                weatherError={local.error}
+                events={week}
+                tasks={tasks}
+                onNavigate={setView}
+                voice={{
+                  state: voiceState,
+                  heard: wakeHeard,
+                  wakeOn,
+                  wakeActive,
+                  supported: !isHomeScreenApp,
+                  micBlocked: micState === 'denied',
+                  transcript,
+                  reply: lastReply,
+                  following,
+                  engine: voiceEngineStatus,
+                  onTalk: () => { if (voiceState === 'speaking') stopSpeech(); else if (voiceState === 'listening') stopVoice(); else startVoice() },
+                  onToggleWake: toggleWake,
+                  onEnableMic: () => void enableMicrophone(),
+                  onAsk: (text) => { setTranscript(text); void handleVoiceCommand(text) },
+                }}
+              />
+            </div>
+          )}
+          {view === 'agent' && (
+            <div className="desktop-pane agent-pane">
+              <CommandCenter
+                token={cliToken}
+                location={local.location ?? undefined}
+                weather={local.context?.weather ?? null}
+                events={week}
+                tasks={tasks}
+                spotifyDeviceId={() => spotifyWeb.activate()}
+                onNavigate={setView}
+                voice={{
+                  state: voiceState,
+                  heard: wakeHeard,
+                  wakeActive,
+                  wakeOn,
+                  supported: !isHomeScreenApp,
+                  onTalk: () => { if (voiceState === 'listening') stopVoice(); else startVoice() },
+                  onToggleWake: toggleWake,
+                }}
+                onReply={(result) => { if (result.tools.some((tool) => tool.name === 'save_place')) void memory.refresh() }}
+              />
+            </div>
+          )}
+          <section hidden={view === 'agent' || view === 'home'} className="welcome-row">
             <div>
               <p className="eyebrow">{formatDate(now).toUpperCase()}</p>
               <h1>{greeting}, <span>Master.</span></h1>
-              <p className="welcome-subtitle">Your personal command center is ready when you are.</p>
+              <p className="welcome-subtitle">{serviceError || 'Your week, your day, your music. One connected workspace.'}</p>
             </div>
             <div className="welcome-actions">
               <button className="secondary-button" type="button" onClick={() => void enterSleep()} title="Dim this window and turn off your other displays until you press Wake.">
                 <span aria-hidden="true">☾</span> Sleep
               </button>
-              <button className="primary-button" onClick={() => taskInput.current?.focus()}>
+              <button className="primary-button" onClick={() => { setView('tasks'); window.setTimeout(() => taskInput.current?.focus(), 0) }}>
                 <span className="button-plus">+</span> Add a task
               </button>
             </div>
           </section>
 
-          <section className={`jarvis voice-${voiceState}`} aria-label="Aarvis voice interface">
+          <section hidden={view !== 'overview'} className={`jarvis voice-${voiceState}`} aria-label="Aarvis voice interface">
             <span className="jv-corner jv-tl" />
             <span className="jv-corner jv-tr" />
             <span className="jv-corner jv-bl" />
@@ -1207,7 +1086,7 @@ function App() {
               </button>
               <div className="hero-copy jv-copy">
                 <h2>{wakeHeard ? 'Yes, Master?' : voiceState === 'listening' ? 'I’m listening.' : voiceState === 'speaking' ? 'At your service.' : voiceState === 'processing' ? 'On it, Master.' : 'At your command.'}</h2>
-                <p>{transcript ? `“${transcript}”` : 'Tap the core, say “Hey Aarvis”, or ask Siri to “Ask Aarvis”.'}</p>
+                <p>{transcript ? 'Voice request received. Open Ask Aarvis to read the response.' : 'Tap the core or open Ask Aarvis to type a request.'}</p>
                 <div className="voice-actions">
                   <button
                     className={`voice-button${voiceState === 'listening' ? ' is-listening' : ''}`}
@@ -1238,15 +1117,14 @@ function App() {
                     {speechStatus === 'ready' ? 'Hear voice' : speechStatus === 'loading' ? 'Cancel voice' : 'Stop voice'}
                   </button>
                 </div>
-                {proposal && (
-                  <div className="proposal-card" role="alertdialog" aria-label="Confirm Google action">
-                    <p>{proposal.summary}</p>
-                    <div>
-                      <button type="button" onClick={() => void confirmProposal()}>Confirm</button>
-                      <button type="button" onClick={cancelProposal}>Cancel</button>
-                    </div>
-                  </div>
-                )}
+                <form className="overview-ask" onSubmit={(event) => {
+                  event.preventDefault()
+                  if (assistantDraft.trim()) { setMapsUrl(''); void handleVoiceCommand(assistantDraft); setAssistantDraft(''); setView('assistant') }
+                }}>
+                  <input aria-label="Quick message Aarvis" placeholder="Ask about your day…" value={assistantDraft} onChange={(event) => setAssistantDraft(event.target.value)} maxLength={800} />
+                  <button type="submit" disabled={!assistantDraft.trim()}>Ask</button>
+                </form>
+                <button type="button" className="overview-response" onClick={() => setView('assistant')}>{lastResponse ? `${lastResponse.slice(0, 110)}${lastResponse.length > 110 ? '…' : ''}` : 'Try “What is the weather this week?” or “Remember my work is at…”'}</button>
               </div>
             </div>
 
@@ -1270,7 +1148,7 @@ function App() {
               </div>
               <div className="jv-panel">
                 <span className="jv-label">PROTOCOL</span>
-                <span className="jv-line">MODEL · QWEN3 4B</span>
+                <span className="jv-line">MODEL · {aiLabel.toUpperCase()}</span>
                 <span className="jv-line">VOICE · KOKORO BM GEORGE</span>
                 <span className="jv-line">MEMORY · LOCAL ONLY</span>
               </div>
@@ -1283,7 +1161,7 @@ function App() {
             </div>
           </section>
 
-          <section className="stat-grid" aria-label="Today's overview">
+          <section hidden={view !== 'overview'} className="stat-grid" aria-label="Today's overview">
             <article className="stat-card">
               <div className="stat-heading"><span className="stat-icon cyan">✓</span><span>TASKS TO DO</span></div>
               <div className="stat-value">{pendingCount.toString().padStart(2, '0')}</div>
@@ -1298,34 +1176,53 @@ function App() {
             </article>
             <article className="stat-card connection-stat">
               <div className="stat-heading"><span className="stat-icon blue">⌁</span><span>LOCAL AI</span></div>
-              <div className="connection-value"><span className={aiReady ? 'status-dot' : 'disconnected-dot'} /> {aiReady ? 'Qwen3 4B ready' : 'Ollama not ready'}</div>
+              <div className="connection-value"><span className={aiReady ? 'status-dot' : 'disconnected-dot'} /> {!servicesChecked ? 'Checking local AI…' : aiReady ? `${aiLabel} ready` : 'AI not ready'}</div>
               <div className="stat-foot">Private, replaceable model runtime</div>
-              <a href="#connections" className="stat-arrow" aria-label="View connections">↗</a>
+              <button type="button" onClick={() => setView('connections')} className="stat-arrow" aria-label="Open settings">↗</button>
             </article>
           </section>
 
-          <section className="routine-grid" aria-label="Daily briefings and routines">
-            <article className="routine-card morning-routine">
-              <div className="routine-topline"><span className="routine-icon">☼</span><span className="routine-label">START YOUR DAY</span></div>
-              <h2>Morning briefing</h2>
-              <p>Calendar · inbox · priorities · tasks</p>
-              <button type="button" onClick={() => runBriefing('morning')}>Preview briefing <span>↗</span></button>
-            </article>
-            <article className="routine-card evening-routine">
-              <div className="routine-topline"><span className="routine-icon">☾</span><span className="routine-label">WIND DOWN</span></div>
-              <h2>Evening debrief</h2>
-              <p>Wins · unfinished tasks · tomorrow · follow-ups</p>
-              <button type="button" onClick={() => runBriefing('evening')}>Preview debrief <span>↗</span></button>
-            </article>
-            <article className="routine-card music-routine">
-              <div className="routine-topline"><span className="routine-icon">♫</span><span className="routine-label">ALWAYS YOUR CALL</span></div>
-              <h2>Spotify, on request</h2>
-              <p>No automatic playback. Ask for calm music when you want it—even for five minutes.</p>
-              <span className="music-manual-label"><span className="manual-dot" /> NEVER AUTO-STARTS</span>
-            </article>
+          {view === 'overview' && <>
+            <WeatherForecast context={local.context} error={local.error} onRefresh={local.refresh} onSetup={() => { setConnectionView('maps'); setView('connections') }} />
+            <section className="panel overview-agenda" aria-label="Upcoming agenda">
+              <header className="widget-heading"><div><p className="eyebrow">GOOGLE CALENDAR</p><h2>Coming up</h2></div><button type="button" onClick={() => setView('calendar')}>Week</button></header>
+              {!google.connected ? <button type="button" className="widget-link" onClick={() => setView('connections')}>Connect your calendar</button> : weekError ? <p className="widget-warning">{weekError}</p> : !week ? <p>Loading your agenda…</p> : <>
+                <ul className="overview-list">{week.filter((event) => event.allDay ? eventDate(event) >= new Date(now.getFullYear(), now.getMonth(), now.getDate()) : new Date(event.end) > now).slice(0, 2).map((event) => <li key={event.id}><time>{eventDate(event).toLocaleDateString('en-CA', { weekday: 'short' })}<small>{event.allDay ? 'All day' : eventDate(event).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small></time><strong title={event.title}>{event.title}</strong></li>)}</ul>
+                {!week.some((event) => new Date(event.end) > now) && <p className="widget-empty">No upcoming events in your loaded week.</p>}
+              </>}
+              <div className="briefing-actions"><button type="button" onClick={() => { runBriefing('morning'); setView('assistant') }}>Daily briefing</button><button type="button" onClick={() => { runBriefing('evening'); setView('assistant') }}>Evening debrief</button></div>
+            </section>
+            <section className="panel overview-tasks" aria-label="Task priorities">
+              <header className="widget-heading"><div><p className="eyebrow">{pendingCount} OPEN · {completedCount} COMPLETE</p><h2>Your priorities</h2></div><button type="button" onClick={() => setView('tasks')}>All tasks</button></header>
+              {storageError && <button type="button" className="widget-link widget-warning" role="status" title={storageError} onClick={() => setView('tasks')}>Task memory needs attention — details</button>}
+              <ul className="overview-list">{tasks.filter((task) => !task.completed).slice(0, storageError ? 2 : 3).map((task) => <li key={task.id}><button className="overview-check" type="button" onClick={() => toggleTask(task.id)} aria-label={`Complete ${task.title}`}>✓</button><strong title={task.title}>{task.title}</strong></li>)}</ul>
+              {!pendingCount && <p className="widget-empty">Nothing pending. Add what matters today.</p>}
+              <button type="button" className="widget-link" onClick={() => { setView('tasks'); window.setTimeout(() => taskInput.current?.focus(), 0) }}>+ Add a priority</button>
+            </section>
+            <TravelWidget memory={memory} onManage={() => setView('places')} />
+          </>}
+          <div hidden={view !== 'music' && view !== 'overview'} className={`desktop-pane music-pane${view === 'overview' ? ' overview-music' : ''}`}>
+            <DesktopPlayer api={(route, body) => bridge(route, body)} connected={spotify.connected && Boolean(cliToken)} web={spotifyWeb} visible={view === 'music' || view === 'overview'} compact={view === 'overview'} onExpand={() => setView(spotify.connected ? 'music' : 'connections')} onSetup={() => { setConnectionView(spotify.connected ? 'music' : 'services'); setView('connections') }} />
+          </div>
+          <div hidden={view !== 'places'} className="desktop-pane"><Places memory={memory} /></div>
+          <section hidden={view !== 'assistant'} className="panel desktop-pane assistant-pane" aria-label="Ask Aarvis">
+            <h2>Ask Aarvis</h2>
+            <form onSubmit={(event) => { event.preventDefault(); if (assistantDraft.trim()) { setMapsUrl(''); void handleVoiceCommand(assistantDraft); setAssistantDraft('') } }}>
+              <input aria-label="Message Aarvis" value={assistantDraft} onChange={(event) => setAssistantDraft(event.target.value)} maxLength={800} placeholder="Remember my work is at… or directions home" />
+              <button type="submit" disabled={!assistantDraft.trim()}>Ask</button>
+            </form>
+            {!proposal && <PagedText key={lastResponse} text={lastResponse || 'Ask a question, explicitly save a place, or ask for directions. Example: remember my work is at [address].'} />}
+            {proposal && <div className="proposal-card" role="alertdialog" aria-label="Confirm Google action">
+              <PagedText text={proposal.summary} size={180} />
+              <button type="button" onClick={() => void confirmProposal()}>Confirm</button>
+              <button type="button" onClick={cancelProposal}>Cancel</button>
+            </div>}
+            {mapsUrl && <a className="maps-route" href={mapsUrl} target="_blank" rel="noopener noreferrer">Open Google Maps for current driving ETA</a>}
+            <button type="button" onClick={voiceState === 'listening' ? stopVoice : startVoice}>{voiceState === 'listening' ? 'Stop listening' : 'Tap to talk'}</button>
+            <button type="button" onClick={speechStatus !== 'ready' || voiceState === 'speaking' ? stopSpeech : () => void speak('I am Aarvis, your personal assistant. How may I help you?')}>{speechStatus !== 'ready' || voiceState === 'speaking' ? 'Stop voice' : 'Hear voice'}</button>
           </section>
 
-          <section className="panel week-panel" id="week" aria-label="This week">
+          <section hidden={view !== 'calendar'} className="panel week-panel desktop-pane" id="week" aria-label="This week">
             <div className="panel-header">
               <div>
                 <p className="eyebrow">GOOGLE CALENDAR</p>
@@ -1333,11 +1230,12 @@ function App() {
               </div>
               <span className="panel-date">{!google.connected ? 'NOT CONNECTED' : weekError ? 'UNAVAILABLE' : week ? `${week.length} EVENT${week.length === 1 ? '' : 'S'}` : 'LOADING'}</span>
             </div>
-            {!google.connected && <p className="panel-description">Connect Google under Connections to see your week here.</p>}
+            {!google.connected && <p className="panel-description">Connect Google once in Settings to see your week here.</p>}
             {weekError && <p className="storage-message">{weekError}</p>}
+            <Pagination page={calendarDay} pages={7} setPage={(day) => { setCalendarDay(day); calendarPages.setPage(0) }} label="Calendar days" />
             {google.connected && week && (
               <div className="week-grid">
-                {Array.from({ length: 7 }, (_, index) => {
+                {[calendarDay].map((index) => {
                   const day = new Date(now)
                   day.setHours(0, 0, 0, 0)
                   day.setDate(day.getDate() + index)
@@ -1349,7 +1247,7 @@ function App() {
                         <strong>{day.getDate()}</strong>
                       </div>
                       {events.length === 0 && <span className="week-empty">Clear</span>}
-                      {events.map((event) => (
+                      {calendarPages.items.map((event) => (
                         <div key={event.id} className="week-event">
                           <time>{event.allDay ? 'ALL DAY' : eventDate(event).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</time>
                           <span>{event.title}</span>
@@ -1360,10 +1258,11 @@ function App() {
                 })}
               </div>
             )}
+            <Pagination {...calendarPages} label="Calendar events pages" />
           </section>
 
           <div className="content-grid">
-            <section className="panel task-panel" id="tasks">
+            <section hidden={view !== 'tasks'} className="panel task-panel desktop-pane" id="tasks">
               <div className="panel-header">
                 <div>
                   <p className="eyebrow">YOUR DAY</p>
@@ -1382,11 +1281,10 @@ function App() {
                   onChange={(event) => setTaskTitle(event.target.value)}
                   maxLength={120}
                 />
-                <button type="submit" disabled={!taskTitle.trim()}>Add</button>
+                <button type="submit" disabled={!taskTitle.trim() || !storageReady}>Add</button>
               </form>
 
               {storageError && <p className="storage-message" role="alert">{storageError}</p>}
-              {notice && <p className="notice-message" role="status">{notice}</p>}
 
               {tasks.length === 0 ? (
                 <div className="empty-state">
@@ -1396,7 +1294,7 @@ function App() {
                 </div>
               ) : (
                 <ul className="task-list">
-                  {tasks.map((task) => (
+                  {taskPages.items.map((task) => (
                     <li className={`task-row${task.completed ? ' is-complete' : ''}`} key={task.id}>
                       <button
                         className="task-check"
@@ -1414,20 +1312,27 @@ function App() {
                   ))}
                 </ul>
               )}
+              <Pagination {...taskPages} label="Task pages" />
               {tasks.length > 0 && (
                 <div className="task-footer">{completedCount} of {tasks.length} complete</div>
               )}
             </section>
 
-            <section className="panel integrations-panel" id="connections">
+            <section hidden={view !== 'connections'} className="panel integrations-panel desktop-pane" id="connections">
               <div className="panel-header">
                 <div>
-                  <p className="eyebrow">MAKE IT YOURS</p>
-                  <h2>Connections</h2>
+                  <p className="eyebrow">CONNECTED ONCE · REMEMBERED</p>
+                  <h2>Settings</h2>
                 </div>
                 <span className="connection-count">{(google.connected ? 2 : 0) + (spotify.connected ? 1 : 0) + (aiReady ? 1 : 0)} / 4</span>
               </div>
-              <p className="panel-description">Connect the services that make Aarvis useful in your everyday routine.</p>
+              <div className="view-tabs" role="group" aria-label="Settings sections">
+                {['services', 'music', 'maps', 'local', 'ai'].map((id) => <button key={id} type="button" aria-pressed={connectionView === id} onClick={() => setConnectionView(id)}>{id === 'services' ? 'Accounts' : id === 'music' ? 'Music player' : id === 'local' ? 'Permissions' : id === 'maps' ? 'Google Maps' : 'AI setup'}</button>)}
+              </div>
+              <div hidden={connectionView !== 'music'}>{spotify.connected ? <WebPlaybackSetup web={spotifyWeb} compact /> : <p className="panel-description">Connect Spotify under Accounts first.</p>}</div>
+              <div hidden={connectionView !== 'maps'}><GoogleMapsSetup token={cliToken} onSaved={local.refresh} /></div>
+              <div hidden={connectionView !== 'local'}><LocalSetup local={local} token={cliToken} compact /></div>
+              <div hidden={connectionView !== 'services'}>
               <div className="integration-row">
                 <div className="integration-icon calendar-icon">▦</div>
                 <div className="integration-copy"><strong>Google Calendar</strong><span>Read your day &amp; schedule events</span></div>
@@ -1440,7 +1345,7 @@ function App() {
               </div>
               <div className="integration-row">
                 <div className="integration-icon local-ai-icon">✳</div>
-                <div className="integration-copy"><strong>Local AI · Ollama</strong><span>Qwen3 4B · switchable provider</span></div>
+                <div className="integration-copy"><strong>AI brain</strong><span>{aiLabel} · add a free Gemini key in Command center → Agent settings</span></div>
                 <span className="connect-label">{aiReady ? 'CONNECTED' : 'NOT READY'}</span>
               </div>
               <div className="integration-row">
@@ -1448,13 +1353,10 @@ function App() {
                 <div className="integration-copy"><strong>Spotify</strong><span>Plays only when you ask · never routine-triggered</span></div>
                 {spotify.connected ? <span className="connect-label">CONNECTED</span> : <button className="connect-button" type="button" disabled={!spotify.configured} onClick={() => void connectSpotify()}>{spotify.configured ? 'CONNECT' : 'NEEDS .ENV'}</button>}
               </div>
-              <div className="integration-tip">
-                <span className="tip-icon">i</span>
-                <p>Direct Google connections need your authorization. Qwen3 4B is an Apache-2.0 local-model starting point for your 32 GB RAM and RTX 3060 Ti. Aarvis can switch models without changing integrations.</p>
               </div>
-              <details className="cli-setup">
-                <summary>Set up local AI &amp; coding assistant</summary>
-                <p>Install Ollama, then run <code>ollama pull qwen3:4b-instruct-2507-q4_K_M</code>. Start <code>npm run aarvis:cli</code> in this project terminal and paste its session token here. Voice coding requests use Copilot CLI on a separate Git branch; approve its tool requests in that terminal.</p>
+              <div hidden={connectionView !== 'ai'} className="cli-setup">
+                <h3>Local AI &amp; coding assistant</h3>
+                <PagedText text='Install Ollama and run: ollama pull qwen3:4b-instruct-2507-q4_K_M. Use npm start or the Aarvis shortcut: the launcher builds only when needed and reuses a running app at localhost:5173. The bridge reconnects automatically. Coding uses Copilot CLI in a separate worktree; approve requests in its terminal. Never share your token.' />
                 <label htmlFor="cli-token">Local bridge session token</label>
                 <input
                   id="cli-token"
@@ -1465,14 +1367,14 @@ function App() {
                   value={cliToken}
                   onChange={(event) => updateCliToken(event.target.value.trim())}
                 />
-                {codeTaskStatus && <p className="cli-task-status" role="status">{codeTaskStatus}</p>}
-              </details>
+                {codeTaskStatus && <div className="cli-task-status" role="status"><PagedText key={codeTaskStatus} text={codeTaskStatus} size={180} /></div>}
+              </div>
             </section>
           </div>
 
           <footer className="footer">
             <span><span className="footer-mark">A</span> AARVIS PERSONAL ASSISTANT</span>
-            <span>BUILT FOR YOUR EVERYDAY <span className="footer-star">✳</span></span>
+            <button type="button" onClick={() => setView('assistant')}>{notice ? 'Read latest response' : 'Ask Aarvis'}</button>
           </footer>
         </div>
       </section>

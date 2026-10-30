@@ -98,11 +98,23 @@ const keys = {
   // Contributor mode is ~12x cheaper but lets Meta train on what Aarvis sends; Standard keeps it private.
   museModel: () => process.env.AARVIS_MUSE_MODEL || (db.kv.get('muse:mode') === 'contributor' ? 'muse-spark-1.3-contributor' : 'muse-spark-1.3'),
 }
-const twilio = createTwilio(() => ({
+const twilioClient = createTwilio(() => ({
   sid: db.secrets.get('twilioSid') || process.env.TWILIO_ACCOUNT_SID,
   token: db.secrets.get('twilioToken') || process.env.TWILIO_AUTH_TOKEN,
   from: db.secrets.get('twilioFrom') || process.env.TWILIO_FROM_NUMBER,
 }))
+// Remember the last call/text failure (e.g. trial limits) so Connections shows the real blocker until one succeeds.
+const trackTwilio = (send) => async (...args) => {
+  try {
+    const result = await send(...args)
+    db.kv.set('twilio:lastError', null)
+    return result
+  } catch (error) {
+    db.kv.set('twilio:lastError', { message: error.message, trial: /trial/i.test(error.message), at: Date.now() })
+    throw error
+  }
+}
+const twilio = { ...twilioClient, call: trackTwilio(twilioClient.call), sms: trackTwilio(twilioClient.sms) }
 const instagram = createInstagram(() => ({
   token: db.secrets.get('instagramToken'),
   appSecret: db.secrets.get('metaAppSecret'),
@@ -810,6 +822,7 @@ async function handleAgentRoute(request, response, origin) {
         await twilio.pointSmsAt(number.sid, `${publicUrl()}/hooks/twilio/sms`)
       }
       db.secrets.set('twilioFrom', number.number)
+      db.kv.set('twilio:lastError', null)
       sendJson(response, 200, { number: number.number, keys: keyStatus() }, origin)
       return true
     }
@@ -845,11 +858,14 @@ async function handleAgentRoute(request, response, origin) {
         tavily: { ready: Boolean(keys.tavily()) },
         twilio: (() => {
           const status = twilio.status()
-          const ready = status.configured && Boolean(settings.phoneNumber)
+          const problem = db.kv.get('twilio:lastError')
+          const ready = status.configured && Boolean(settings.phoneNumber) && !problem
           const detail = ready ? status.from
             : !status.linked ? 'Add Twilio keys'
               : !settings.phoneNumber ? 'Add your cell in settings'
-                : 'Verify your cell in Twilio, then Claim'
+                : !status.configured ? 'Verify your cell in Twilio, then Claim'
+                  : problem.trial ? 'Upgrade Twilio (trial blocks custom calls/texts) · push used instead'
+                    : problem.message.slice(0, 120)
           return { ready, detail }
         })(),
         instagram: { ready: instagram.status().configured, detail: instagram.status().configured ? (db.kv.get('instagram:me')?.username ? `@${db.kv.get('instagram:me').username}` : '') : 'Not set up yet' },

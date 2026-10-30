@@ -210,9 +210,16 @@ export function createAgent(deps) {
       db.feed.add(user.id, { kind: 'alert', title: message.slice(0, 120), body: message, priority: 'normal' })
       return { delivered, note: delivered ? 'Notification sent.' : 'No device has alerts turned on; it was added to the dashboard feed instead.' }
     }
-    const result = channel === 'call' ? await twilio.call(settings.phoneNumber, message) : await twilio.sms(settings.phoneNumber, message)
-    db.feed.add(user.id, { kind: channel, title: `${channel === 'call' ? 'Called' : 'Texted'} you`, body: message })
-    return result
+    try {
+      const result = channel === 'call' ? await twilio.call(settings.phoneNumber, message) : await twilio.sms(settings.phoneNumber, message)
+      db.feed.add(user.id, { kind: channel, title: `${channel === 'call' ? 'Called' : 'Texted'} you`, body: message })
+      return result
+    } catch (error) {
+      // A blocked call or text (e.g. Twilio trial limits) still reaches the phone as a push alert.
+      const delivered = await push.send({ title: 'Aarvis', body: message, kind: 'reminder', text: message }).catch(() => false)
+      db.feed.add(user.id, { kind: 'alert', title: message.slice(0, 120), body: message, priority: 'normal' })
+      return { delivered, fallback: 'push', note: `The ${channel === 'call' ? 'call' : 'text'} failed (${error.message}). ${delivered ? 'Sent it as a phone notification instead.' : 'Added it to the dashboard feed instead.'}` }
+    }
   }
 
   function makeExecutor(user, settings, request) {

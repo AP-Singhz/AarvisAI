@@ -167,7 +167,7 @@
 
 /* ---- Jarvis HUD layer ---- */
 .cc { position: relative; isolation: isolate; }
-.cc > *:not(.cc-hud-bg) { position: relative; z-index: 1; }
+.cc > *:not(.cc-hud-bg):not(.cc-drawer-backdrop) { position: relative; z-index: 1; }
 .cc-hud-bg { position: absolute; inset: -8px; z-index: 0; overflow: hidden; pointer-events: none; }
 .cc-hud-grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(102,228,220,.045) 1px, transparent 1px), linear-gradient(90deg, rgba(102,228,220,.045) 1px, transparent 1px); background-size: 38px 38px; mask-image: radial-gradient(ellipse at 35% 45%, #000 20%, transparent 75%); animation: cc-grid-drift 24s linear infinite; }
 .cc-hud-sweep { position: absolute; left: 0; right: 0; top: -140px; height: 140px; background: linear-gradient(180deg, transparent, rgba(102,228,220,.07) 85%, rgba(140,255,245,.25)); animation: cc-sweep 7s linear infinite; }
